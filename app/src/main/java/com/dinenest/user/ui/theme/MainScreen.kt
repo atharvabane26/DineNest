@@ -1,7 +1,9 @@
 package com.dinenest.user.ui.theme
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -9,28 +11,48 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.dinenest.user.data.hasLocationPermission
 import com.dinenest.user.model.FoodMall
 
+// initialTab: 0 = Home, 1 = Orders, 2 = Rest & EV, 3 = Profile
 @Composable
 fun MainScreen(
     onMallClick: (FoodMall) -> Unit,
     onLogout: () -> Unit,
     darkMode: Boolean,
-    onDarkModeChange: (Boolean) -> Unit
+    onDarkModeChange: (Boolean) -> Unit,
+    initialTab: Int = 0
 ) {
-    var tab by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    var tab by remember { mutableIntStateOf(initialTab) }
+    var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
+
+    val permissions = arrayOf(
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+    )
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { locationGranted = hasLocationPermission(context) }
+
+    // Ask for the live location as soon as the customer's main screen opens
+    LaunchedEffect(Unit) {
+        if (!locationGranted) permissionLauncher.launch(permissions)
+    }
+
     val titles = listOf("Home", "Orders", "Rest & EV", "Profile")
     val icons = listOf(
         Icons.Filled.Home,
@@ -56,7 +78,10 @@ fun MainScreen(
         Box(modifier = Modifier.padding(bottom = padding.calculateBottomPadding())) {
             when (tab) {
                 0 -> HomeScreen(onMallClick = onMallClick)
-                1 -> OrdersScreen()
+                1 -> OrdersScreen(
+                    locationGranted = locationGranted,
+                    onRequestLocation = { permissionLauncher.launch(permissions) }
+                )
                 2 -> FacilitiesScreen()
                 else -> ProfileScreen(
                     darkMode = darkMode,
@@ -65,12 +90,5 @@ fun MainScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-fun OrdersScreen() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("No orders yet", style = MaterialTheme.typography.titleMedium)
     }
 }

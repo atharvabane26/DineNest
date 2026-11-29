@@ -1,0 +1,156 @@
+package com.dinenest.user.data
+
+import com.dinenest.user.model.FoodMall
+import com.dinenest.user.model.MenuItem
+import com.dinenest.user.model.Order
+import com.dinenest.user.model.OrderItem
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
+
+object OrderRepository {
+    // Starting arrival time until the first live ETA arrives
+    const val DEFAULT_ETA_MINUTES = 15
+
+    const val REQUESTED = "requested"
+    const val ACCEPTED = "accepted"
+    const val READY = "ready"
+    const val DELIVERED = "delivered"
+    const val COMPLETED = "completed"
+    const val REJECTED = "rejected"
+
+    private val orders get() = FirebaseFirestore.getInstance().collection("orders")
+
+    private fun friendly(e: Exception): String = when {
+        e is FirebaseFirestoreException &&
+                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+            "Permission denied. Publish the updated Firestore rules (the orders part) " +
+                    "in the Firebase console."
+        else -> e.message ?: "Something went wrong. Please try again."
+    }
+
+    // Customer side: saves a paid food order for the hotel.
+    fun placeOrder(
+        mall: FoodMall,
+        lines: List<Pair<MenuItem, Int>>,
+        subtotal: Double,
+        gst: Double,
+        total: Double,
+        onResult: (String?) -> Unit
+    ) {
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user == null) {
+            onResult("Please log in again.")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val name = user.displayName?.takeIf { it.isNotBlank() }
+            ?: user.email.orEmpty().substringBefore("@")
+
+        val data = hashMapOf<String, Any>(
+            "kind" to "food",
+            "userId" to user.uid,
+            "userName" to name,
+            "userEmail" to user.email.orEmpty(),
+            "hotelId" to mall.id,
+            "hotelName" to mall.name,
+            "hotelLat" to mall.latitude,
+            "hotelLng" to mall.longitude,
+            "items" to lines.map { (item, quantity) ->
+                hashMapOf<String, Any>(
+                    "name" to item.name,
+                    "price" to item.price,
+                    "quantity" to quantity,
+                    "done" to false
+                )
+            },
+            "subtotal" to subtotal,
+            "gst" to gst,
+            "total" to total,
+            "paymentStatus" to "paid",
+            "status" to REQUESTED,
+            "createdAt" to now,
+            "etaAt" to now + DEFAULT_ETA_MINUTES * 60_000L,
+            "rated" to false
+        )
+        orders.add(data)
+            .addOnSuccessListener { onResult(null) }
+            .addOnFailureListener { onResult(friendly(it)) }
+    }
+
+    // Restaurant side: live list of one hotel's orders. onChange(orders, errorMessage).
+    fun listenForHotel(
+        hotelId: String,
+        onChange: (List<Order>?, String?) -> Unit
+    ): ListenerRegistration =
+        orders.whereEqualTo("hotelId", hotelId).addSnapshotListener { snapshot, e ->
+            if (e != null) {
+                onChange(null, friendly(e))
+                return@addSnapshotListener
+            }
+            onChange(snapshot?.toObjects(Order::class.java) ?: emptyList(), null)
+        }
+
+    // Customer side: live list of the customer's own orders.
+    fun listenForUser(
+        userId: String,
+        onChange: (List<Order>?, String?) -> Unit
+    ): ListenerRegistration =
+        orders.whereEqualTo("userId", userId).addSnapshotListener { snapshot, e ->
+            if (e != null) {
+                onChange(null, friendly(e))
+                return@addSnapshotListener
+            }
+            onChange(snapshot?.toObjects(Order::class.java) ?: emptyList(), null)
+        }
+
+    fun setStatus(orderId: String, status: String, onResult: (String?) -> Unit = {}) {
+        orders.document(orderId).update("status", status)
+            .addOnSuccessListener { onResult(null) }
+            .addOnFailureListener { onResult(friendly(it)) }
+    }
+
+    // Saves the item checkmarks (the manager ticks an item when it is prepared).
+    fun setItems(orderId: String, items: List<OrderItem>, onResult: (String?) -> Unit = {}) {
+        val data = items.map {
+            hashMapOf<String, Any>(
+                "name" to it.name,
+                "price" to it.price,
+                "quantity" to it.quantity,
+                "done" to it.done
+            )
+        }
+        orders.document(orderId).update("items", data)
+            .addOnSuccessListener { onResult(null) }
+            .addOnFailureListener { onResult(friendly(it)) }
+    }
+
+    // Customer side: the live ETA and where the customer is now.
+    fun updateLocationEta(orderId: String, etaAt: Long, lat: Double, lng: Double) {
+        orders.document(orderId).update(
+            mapOf("etaAt" to etaAt, "userLat" to lat, "userLng" to lng)
+        )
+    }
+
+    // Customer side: the rating after the order is delivered or ended.
+    fun submitRating(
+        orderId: String,
+        rating: Int,
+        feedback: String,
+        onResult: (String?) -> Unit
+    ) {
+        orders.document(orderId).update(
+            mapOf("rating" to rating, "feedback" to feedback.trim(), "rated" to true)
+        )
+            .addOnSuccessListener { onResult(null) }
+            .addOnFailureListener { onResult(friendly(it)) }
+    }
+
+    // Customer side: closes a rejected order after the message was read.
+    fun acknowledge(orderId: String, onResult: (String?) -> Unit = {}) {
+        orders.document(orderId).update("rated", true)
+            .addOnSuccessListener { onResult(null) }
+            .addOnFailureListener { onResult(friendly(it)) }
+    }
+}

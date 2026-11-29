@@ -1,0 +1,263 @@
+package com.dinenest.user.ui.theme
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.dinenest.user.data.ManagerInfo
+import com.dinenest.user.data.OrderRepository
+import com.dinenest.user.model.Order
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.Month
+import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
+
+private val MONTH_NAMES = Month.values().map { it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) }
+
+// Money is received once the manager accepts the order (rejected orders are refunded).
+private val RECEIVED_STATUSES = setOf(
+    OrderRepository.ACCEPTED,
+    OrderRepository.READY,
+    OrderRepository.DELIVERED,
+    OrderRepository.COMPLETED
+)
+
+private fun payMoney(d: Double): String =
+    if (d % 1.0 == 0.0) "₹${d.toLong()}" else "₹" + String.format(Locale.US, "%.2f", d)
+
+private fun timeOf(millis: Long): LocalDateTime =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDateTime()
+
+private fun payerName(order: Order): String =
+    order.userName.ifBlank { order.userEmail.substringBefore("@") }
+
+// Payment history for the restaurant manager (like the Google Pay history).
+@Composable
+fun RestaurantPaymentScreen(info: ManagerInfo) {
+    var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+
+    val today = remember { LocalDate.now() }
+    var month by remember { mutableIntStateOf(today.monthValue) }
+    var year by remember { mutableIntStateOf(today.year) }
+    var query by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+
+    DisposableEffect(info.hotelId) {
+        val registration = OrderRepository.listenForHotel(info.hotelId) { list, err ->
+            loading = false
+            if (err != null) {
+                error = err
+            } else {
+                error = ""
+                orders = list ?: emptyList()
+            }
+        }
+        onDispose { registration.remove() }
+    }
+
+    val received = orders.filter { it.status in RECEIVED_STATUSES }
+    val years = (received.map { timeOf(it.createdAt).year } + today.year)
+        .distinct().sortedDescending()
+    val inPeriod = received.filter {
+        val t = timeOf(it.createdAt)
+        t.year == year && t.monthValue == month
+    }
+    val total = inPeriod.sumOf { it.total }
+    val text = query.trim()
+    val visible = inPeriod
+        .filter { text.isEmpty() || payerName(it).contains(text, ignoreCase = true) }
+        .sortedByDescending { it.createdAt }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val green = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp).padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PickerButton(MONTH_NAMES[month - 1], MONTH_NAMES) { month = it + 1 }
+            PickerButton(year.toString(), years.map { it.toString() }) { year = years[it] }
+        }
+
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                "Total received",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                payMoney(total),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = green
+            )
+            Text(
+                "${inPeriod.size} payment(s) in ${MONTH_NAMES[month - 1]} $year",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search customer name") },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                unfocusedIndicatorColor = Color.Transparent
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                error.isNotEmpty() -> Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(16.dp)
+                )
+                visible.isEmpty() -> Text(
+                    if (text.isEmpty()) "No payments in ${MONTH_NAMES[month - 1]} $year."
+                    else "No payments match \"$text\".",
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                )
+                else -> LazyColumn {
+                    items(visible, key = { it.id }) { order -> PaymentRow(order, green) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerButton(label: String, options: List<String>, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text(
+                label,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEachIndexed { index, text ->
+                DropdownMenuItem(
+                    text = { Text(text) },
+                    onClick = {
+                        open = false
+                        onPick(index)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentRow(order: Order, green: Color) {
+    val time = timeOf(order.createdAt)
+    val date = "${time.dayOfMonth} " + time.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+    val name = payerName(order)
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                name.take(1).uppercase(),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Text(
+                date,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(
+            "+" + payMoney(order.total),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = green
+        )
+    }
+    HorizontalDivider(modifier = Modifier.padding(start = 72.dp))
+}
