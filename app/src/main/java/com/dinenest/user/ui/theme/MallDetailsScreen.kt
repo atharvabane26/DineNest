@@ -105,6 +105,21 @@ fun MallDetailsScreen(mall: FoodMall, onBack: () -> Unit, onPaid: () -> Unit) {
     var openSection by remember { mutableStateOf<String?>(null) }
     var showCart by remember { mutableStateOf(false) }
     var showPayment by remember { mutableStateOf(false) }
+    var orderError by remember { mutableStateOf("") }
+
+    // The customer can have only one order in progress at a time
+    var activeHotel by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        val registration = if (uid != null) {
+            com.dinenest.user.data.OrderRepository.listenForUser(uid) { list, _ ->
+                activeHotel = list
+                    ?.firstOrNull { com.dinenest.user.data.OrderRepository.isBlocking(it) }
+                    ?.hotelName
+            }
+        } else null
+        onDispose { registration?.remove() }
+    }
 
     DisposableEffect(mall.id) {
         val registration = FirebaseFirestore.getInstance()
@@ -239,11 +254,17 @@ fun MallDetailsScreen(mall: FoodMall, onBack: () -> Unit, onPaid: () -> Unit) {
             gst = gst,
             total = total,
             onDismiss = { showCart = false },
-            onPay = { showPayment = true }
+            onPay = {
+                val busyAt = activeHotel
+                if (busyAt != null) {
+                    orderError = "You already have an order in progress at $busyAt. " +
+                            "You can order again once it is finished."
+                } else {
+                    showPayment = true
+                }
+            }
         )
     }
-
-    var orderError by remember { mutableStateOf("") }
 
     if (showPayment) {
         PaymentDialog(

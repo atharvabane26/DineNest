@@ -13,6 +13,9 @@ object OrderRepository {
     // Starting arrival time until the first live ETA arrives
     const val DEFAULT_ETA_MINUTES = 15
 
+    // A request nobody answers within this time is declined automatically
+    const val REQUEST_TIMEOUT_MS = 180_000L
+
     const val REQUESTED = "requested"
     const val ACCEPTED = "accepted"
     const val READY = "ready"
@@ -30,7 +33,16 @@ object OrderRepository {
         else -> e.message ?: "Something went wrong. Please try again."
     }
 
-    // Customer side: saves a paid food order for the hotel.
+    fun isExpired(order: Order, now: Long): Boolean =
+        order.status == REQUESTED && now - order.createdAt >= REQUEST_TIMEOUT_MS
+
+    // An order that stops the customer from ordering again: still in progress, or delivered
+    // but not rated yet. A rejected order does not block.
+    fun isBlocking(order: Order): Boolean =
+        order.status == REQUESTED || order.status == ACCEPTED || order.status == READY ||
+                ((order.status == DELIVERED || order.status == COMPLETED) && !order.rated)
+
+    // Customer side: saves a paid food order for the hotel (only one order at a time).
     fun placeOrder(
         mall: FoodMall,
         lines: List<Pair<MenuItem, Int>>,
@@ -44,38 +56,52 @@ object OrderRepository {
             onResult("Please log in again.")
             return
         }
-        val now = System.currentTimeMillis()
-        val name = user.displayName?.takeIf { it.isNotBlank() }
-            ?: user.email.orEmpty().substringBefore("@")
 
-        val data = hashMapOf<String, Any>(
-            "kind" to "food",
-            "userId" to user.uid,
-            "userName" to name,
-            "userEmail" to user.email.orEmpty(),
-            "hotelId" to mall.id,
-            "hotelName" to mall.name,
-            "hotelLat" to mall.latitude,
-            "hotelLng" to mall.longitude,
-            "items" to lines.map { (item, quantity) ->
-                hashMapOf<String, Any>(
-                    "name" to item.name,
-                    "price" to item.price,
-                    "quantity" to quantity,
-                    "done" to false
+        orders.whereEqualTo("userId", user.uid).get()
+            .addOnSuccessListener { snapshot ->
+                val busy = snapshot.toObjects(Order::class.java).firstOrNull { isBlocking(it) }
+                if (busy != null) {
+                    onResult(
+                        "You already have an order in progress at ${busy.hotelName}. " +
+                                "You can order again once it is finished."
+                    )
+                    return@addOnSuccessListener
+                }
+
+                val now = System.currentTimeMillis()
+                val name = user.displayName?.takeIf { it.isNotBlank() }
+                    ?: user.email.orEmpty().substringBefore("@")
+
+                val data = hashMapOf<String, Any>(
+                    "kind" to "food",
+                    "userId" to user.uid,
+                    "userName" to name,
+                    "userEmail" to user.email.orEmpty(),
+                    "hotelId" to mall.id,
+                    "hotelName" to mall.name,
+                    "hotelLat" to mall.latitude,
+                    "hotelLng" to mall.longitude,
+                    "items" to lines.map { (item, quantity) ->
+                        hashMapOf<String, Any>(
+                            "name" to item.name,
+                            "price" to item.price,
+                            "quantity" to quantity,
+                            "done" to false
+                        )
+                    },
+                    "subtotal" to subtotal,
+                    "gst" to gst,
+                    "total" to total,
+                    "paymentStatus" to "paid",
+                    "status" to REQUESTED,
+                    "createdAt" to now,
+                    "etaAt" to now + DEFAULT_ETA_MINUTES * 60_000L,
+                    "rated" to false
                 )
-            },
-            "subtotal" to subtotal,
-            "gst" to gst,
-            "total" to total,
-            "paymentStatus" to "paid",
-            "status" to REQUESTED,
-            "createdAt" to now,
-            "etaAt" to now + DEFAULT_ETA_MINUTES * 60_000L,
-            "rated" to false
-        )
-        orders.add(data)
-            .addOnSuccessListener { onResult(null) }
+                orders.add(data)
+                    .addOnSuccessListener { onResult(null) }
+                    .addOnFailureListener { onResult(friendly(it)) }
+            }
             .addOnFailureListener { onResult(friendly(it)) }
     }
 

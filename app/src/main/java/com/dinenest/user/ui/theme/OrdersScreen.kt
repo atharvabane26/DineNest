@@ -21,12 +21,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -37,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -76,6 +81,46 @@ private val StarGold = Color(0xFFF2A900)
 
 private fun money(d: Double): String =
     if (d % 1.0 == 0.0) "₹${d.toLong()}" else "₹" + String.format(Locale.US, "%.2f", d)
+
+// Keeps only the part of the route that is still ahead of the customer. The line starts at
+// the customer's dot, so the part already travelled disappears as they move.
+private fun remainingRoute(route: List<LatLng>, user: LatLng?): List<LatLng> {
+    if (user == null || route.size < 2) return route
+
+    val metersPerLat = 110_540.0
+    val metersPerLng = 111_320.0 * Math.cos(Math.toRadians(user.latitude))
+
+    var bestIndex = 0
+    var bestT = 0.0
+    var bestDistance = Double.MAX_VALUE
+    for (i in 0 until route.size - 1) {
+        val ax = (route[i].longitude - user.longitude) * metersPerLng
+        val ay = (route[i].latitude - user.latitude) * metersPerLat
+        val bx = (route[i + 1].longitude - user.longitude) * metersPerLng
+        val by = (route[i + 1].latitude - user.latitude) * metersPerLat
+        val dx = bx - ax
+        val dy = by - ay
+        val lengthSquared = dx * dx + dy * dy
+        val t = if (lengthSquared == 0.0) 0.0
+        else (-(ax * dx + ay * dy) / lengthSquared).coerceIn(0.0, 1.0)
+        val px = ax + t * dx
+        val py = ay + t * dy
+        val distance = px * px + py * py
+        if (distance < bestDistance) {
+            bestDistance = distance
+            bestIndex = i
+            bestT = t
+        }
+    }
+
+    val a = route[bestIndex]
+    val b = route[bestIndex + 1]
+    val onRoute = LatLng(
+        a.latitude + (b.latitude - a.latitude) * bestT,
+        a.longitude + (b.longitude - a.longitude) * bestT
+    )
+    return listOf(user, onRoute) + route.subList(bestIndex + 1, route.size)
+}
 
 // The customer's Orders tab: the current order on a map. Blank when there is no order.
 @Composable
@@ -139,7 +184,8 @@ private fun TrackingContent(
     val latestOrder by rememberUpdatedState(order)
     var route by remember { mutableStateOf<RouteResult?>(null) }
 
-    // New route and ETA every 45 seconds (every 15 while there is no road route yet).
+    // Every few seconds: decline a request nobody answered within 3 minutes, and refresh the
+    // route and ETA (every 45 seconds, or every 15 while there is no road route yet).
     // The ETA and location are also sent to the restaurant.
     LaunchedEffect(order.id) {
         var lastAt = 0L
@@ -147,6 +193,11 @@ private fun TrackingContent(
             val l = latestLocation
             val o = latestOrder
             val now = System.currentTimeMillis()
+
+            if (OrderRepository.isExpired(o, now)) {
+                OrderRepository.setStatus(o.id, OrderRepository.REJECTED)
+            }
+
             val isActive = o.status == OrderRepository.REQUESTED ||
                     o.status == OrderRepository.ACCEPTED ||
                     o.status == OrderRepository.READY
@@ -169,7 +220,8 @@ private fun TrackingContent(
     val userPoint = location?.let { LatLng(it.latitude, it.longitude) }
     val hotelPoint = if (order.hotelLat != 0.0) LatLng(order.hotelLat, order.hotelLng) else null
     val currentRoute = route
-    val routePoints = currentRoute?.points?.map { LatLng(it.first, it.second) } ?: emptyList()
+    val fullRoute = currentRoute?.points?.map { LatLng(it.first, it.second) } ?: emptyList()
+    val routePoints = remainingRoute(fullRoute, userPoint)
     val estimated = currentRoute?.estimated ?: false
 
     val etaText = when {
@@ -265,15 +317,55 @@ private fun TrackingContent(
             }
         }
 
-        OrderStatusBox(status = order.status, progress = percentDone)
+        // The status box and the order details scroll in the lower half of the screen
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            OrderStatusBox(
+                status = order.status,
+                progress = percentDone,
+                createdAt = order.createdAt
+            )
+            OrderDetailsCard(order)
+        }
+    }
 
-        // Hotel name and amount. The amount is green when paid and red when not.
-        val paid = order.paymentStatus == "paid"
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+    if (order.status == OrderRepository.DELIVERED || order.status == OrderRepository.COMPLETED) {
+        RatingDialog(order.hotelName) { rating, feedback, done ->
+            OrderRepository.submitRating(order.id, rating, feedback, done)
+        }
+    }
+    if (order.status == OrderRepository.REJECTED) {
+        AlertDialog(
+            onDismissRequest = {},
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+            title = { Text("Order not accepted") },
+            text = {
+                Text(
+                    "The restaurant did not accept your order. " +
+                            "The amount will be refunded, and you can order again."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { OrderRepository.acknowledge(order.id) }) { Text("OK") }
+            }
+        )
+    }
+}
+
+// Hotel, payment status, the food items ordered and the bill (like the restaurant's card).
+// An item is ticked once the restaurant has prepared it.
+@Composable
+private fun OrderDetailsCard(order: Order) {
+    val paid = order.paymentStatus == "paid"
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         order.hotelName,
@@ -294,36 +386,68 @@ private fun TrackingContent(
                     color = if (paid) PaidGreen else UnpaidRed
                 )
             }
-        }
-    }
 
-    if (order.status == OrderRepository.DELIVERED || order.status == OrderRepository.COMPLETED) {
-        RatingDialog(order.hotelName) { rating, feedback, done ->
-            OrderRepository.submitRating(order.id, rating, feedback, done)
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+            Text("Order details", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(4.dp))
+            order.items.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${item.name} x${item.quantity}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        money(item.price * item.quantity),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+            BillRow("Total", money(order.subtotal))
+            BillRow("GST (18%)", money(order.gst))
+            BillRow("Final amount", money(order.total), bold = true)
         }
     }
-    if (order.status == OrderRepository.REJECTED) {
-        AlertDialog(
-            onDismissRequest = {},
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-            title = { Text("Order rejected") },
-            text = {
-                Text("The restaurant could not accept your order. The amount will be refunded.")
-            },
-            confirmButton = {
-                TextButton(onClick = { OrderRepository.acknowledge(order.id) }) { Text("OK") }
-            }
-        )
+}
+
+@Composable
+private fun BillRow(label: String, value: String, bold: Boolean = false) {
+    val style = if (bold) MaterialTheme.typography.titleMedium
+    else MaterialTheme.typography.bodyMedium
+    val weight = if (bold) FontWeight.Bold else FontWeight.Normal
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(label, style = style, fontWeight = weight, modifier = Modifier.weight(1f))
+        Text(value, style = style, fontWeight = weight)
     }
 }
 
 // Yellow box: the water rises as the restaurant prepares the order, and drops keep falling.
 // When the order is ready the water is full and the box turns green.
+// While the restaurant has not answered, it counts down the 3 minutes.
 @Composable
-private fun OrderStatusBox(status: String, progress: Float) {
+private fun OrderStatusBox(status: String, progress: Float, createdAt: Long) {
     val ready = status == OrderRepository.READY
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(status) {
+        while (status == OrderRepository.REQUESTED) {
+            nowMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    val secondsLeft =
+        ((createdAt + OrderRepository.REQUEST_TIMEOUT_MS - nowMs) / 1000L).coerceAtLeast(0L)
+
     val text = when (status) {
-        OrderRepository.REQUESTED -> "Waiting for the restaurant to accept your order"
+        OrderRepository.REQUESTED ->
+            "Waiting for the restaurant to accept your order  " +
+                    "${secondsLeft / 60}:${(secondsLeft % 60).toString().padStart(2, '0')}"
         OrderRepository.READY -> "Your order is ready"
         else -> "Your order is getting ready"
     }

@@ -69,7 +69,7 @@ fun RestaurantOrdersScreen(info: ManagerInfo) {
     // Refreshes the ETA countdown
     LaunchedEffect(Unit) {
         while (true) {
-            delay(15_000)
+            delay(1_000)
             now = System.currentTimeMillis()
         }
     }
@@ -92,6 +92,13 @@ fun RestaurantOrdersScreen(info: ManagerInfo) {
     val inProgress = orders
         .filter { it.status == OrderRepository.ACCEPTED || it.status == OrderRepository.READY }
         .sortedBy { it.createdAt }
+
+    // A request nobody answers within 3 minutes is declined automatically
+    LaunchedEffect(now, orders) {
+        orders.filter { OrderRepository.isExpired(it, now) }.forEach {
+            OrderRepository.setStatus(it.id, OrderRepository.REJECTED)
+        }
+    }
 
     fun setStatus(order: Order, status: String) {
         actionError = ""
@@ -213,6 +220,14 @@ private fun RequestCard(order: Order, now: Long, onAccept: () -> Unit, onReject:
                 "Total ${orderMoney(order.total)} • Paid",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val left = ((order.createdAt + OrderRepository.REQUEST_TIMEOUT_MS - now) / 1000L)
+                .coerceAtLeast(0L)
+            Text(
+                "Auto-declines in ${left / 60}:${(left % 60).toString().padStart(2, '0')}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (left < 30) RejectRed else MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
