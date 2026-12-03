@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.data.ManagerInfo
 import com.dinenest.user.data.OrderRepository
+import com.dinenest.user.data.FacilityBookingRepository
+import com.dinenest.user.model.FacilityBooking
 import com.dinenest.user.model.Order
 import java.time.Instant
 import java.time.ZoneId
@@ -53,33 +55,69 @@ import kotlin.math.sin
 
 private val FeedbackGold = Color(0xFFF2A900)
 
+private data class HotelFeedback(
+    val id: String,
+    val userName: String,
+    val userEmail: String,
+    val createdAt: Long,
+    val rating: Int,
+    val feedback: String,
+    val details: String
+)
+
 // The manager's Feedback page: the ratings customers gave the hotel and their comments.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RestaurantFeedbackScreen(info: ManagerInfo, onBack: () -> Unit) {
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf("") }
+    var roomBookings by remember { mutableStateOf<List<FacilityBooking>>(emptyList()) }
+    var ordersLoading by remember { mutableStateOf(true) }
+    var bookingsLoading by remember { mutableStateOf(true) }
+    var orderError by remember { mutableStateOf("") }
+    var bookingError by remember { mutableStateOf("") }
 
     DisposableEffect(info.hotelId) {
         val registration = OrderRepository.listenForHotel(info.hotelId) { list, err ->
-            loading = false
+            ordersLoading = false
             if (err != null) {
-                error = err
+                orderError = err
             } else {
-                error = ""
+                orderError = ""
                 orders = list ?: emptyList()
             }
         }
         onDispose { registration.remove() }
     }
 
-    // Orders the customer has rated (a declined order has no rating)
-    val ratings = orders
+    DisposableEffect(info.hotelId) {
+        val registration = FacilityBookingRepository.listenForFacility(
+            info.hotelId,
+            hotelRoomBooking = true
+        ) { list, err ->
+            bookingsLoading = false
+            if (err != null) bookingError = err else {
+                bookingError = ""
+                roomBookings = list.orEmpty()
+            }
+        }
+        onDispose { registration.remove() }
+    }
+
+    // Merge restaurant order ratings and hotel restroom booking ratings on this manager's feedback page.
+    val orderRatings = orders
         .filter { it.rated && it.rating > 0 }
-        .sortedByDescending { it.createdAt }
+        .map {
+            HotelFeedback(it.id, it.userName, it.userEmail, it.createdAt, it.rating, it.feedback, "Food order")
+        }
+    val restroomRatings = roomBookings
+        .filter { it.rated && it.rating in 1..5 }
+        .map {
+            HotelFeedback(it.id, it.userName, it.userEmail, it.createdAt, it.rating, it.feedback, it.roomDetails)
+        }
+    val ratings = (orderRatings + restroomRatings).sortedByDescending { it.createdAt }
     val average = if (ratings.isEmpty()) 0.0
     else ratings.sumOf { it.rating }.toDouble() / ratings.size
+    val loading = ordersLoading || bookingsLoading
 
     Scaffold(
         topBar = {
@@ -92,13 +130,14 @@ fun RestaurantFeedbackScreen(info: ManagerInfo, onBack: () -> Unit) {
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
             when {
                 loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                error.isNotEmpty() -> Text(
-                    error,
+                orderError.isNotEmpty() -> Text(
+                    orderError,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(16.dp)
                 )
                 ratings.isEmpty() -> Text(
-                    "No ratings yet.\nCustomers can rate after their order is delivered.",
+                    if (bookingError.isNotEmpty()) "Restroom feedback unavailable: $bookingError"
+                    else "No ratings yet.\nCustomers can rate after an order is delivered or a room booking ends.",
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center).padding(24.dp)
                 )
@@ -106,8 +145,14 @@ fun RestaurantFeedbackScreen(info: ManagerInfo, onBack: () -> Unit) {
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (bookingError.isNotEmpty()) item {
+                        Text(
+                            "Restroom feedback unavailable: $bookingError",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     item { SummaryCard(average, ratings) }
-                    items(ratings, key = { it.id }) { order -> FeedbackCard(order) }
+                    items(ratings, key = { "${it.details}_${it.id}" }) { feedback -> FeedbackCard(feedback) }
                 }
             }
         }
@@ -115,7 +160,7 @@ fun RestaurantFeedbackScreen(info: ManagerInfo, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SummaryCard(average: Double, ratings: List<Order>) {
+private fun SummaryCard(average: Double, ratings: List<HotelFeedback>) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -164,9 +209,9 @@ private fun SummaryCard(average: Double, ratings: List<Order>) {
 }
 
 @Composable
-private fun FeedbackCard(order: Order) {
-    val name = order.userName.ifBlank { order.userEmail.substringBefore("@") }
-    val date = Instant.ofEpochMilli(order.createdAt)
+private fun FeedbackCard(feedback: HotelFeedback) {
+    val name = feedback.userName.ifBlank { feedback.userEmail.substringBefore("@") }
+    val date = Instant.ofEpochMilli(feedback.createdAt)
         .atZone(ZoneId.systemDefault())
         .toLocalDate()
         .format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
@@ -188,16 +233,17 @@ private fun FeedbackCard(order: Order) {
                 )
             }
             Spacer(Modifier.height(6.dp))
-            RatingStars(order.rating, 20.dp)
+            Text(feedback.details.ifBlank { "Feedback" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            RatingStars(feedback.rating, 20.dp)
             Spacer(Modifier.height(8.dp))
-            if (order.feedback.isBlank()) {
+            if (feedback.feedback.isBlank()) {
                 Text(
                     "No comment",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                Text(order.feedback, style = MaterialTheme.typography.bodyMedium)
+                Text(feedback.feedback, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

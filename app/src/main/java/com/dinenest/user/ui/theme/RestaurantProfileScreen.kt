@@ -35,7 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.data.ManagerInfo
 
-private enum class ManagerPage { HOME, SETTINGS, MENU, FEEDBACK }
+private enum class ManagerPage { HOME, SETTINGS, RESTROOM_SETTINGS, MENU, FEEDBACK }
 
 // The manager's Profile tab: simple, with rows that open the restaurant controls.
 @Composable
@@ -47,11 +47,13 @@ fun RestaurantProfileScreen(info: ManagerInfo, onLogout: () -> Unit) {
         ManagerPage.HOME -> ProfileHome(
             info = info,
             onSettings = { page = ManagerPage.SETTINGS },
+            onRestroomSettings = { page = ManagerPage.RESTROOM_SETTINGS },
             onMenu = { page = ManagerPage.MENU },
             onFeedback = { page = ManagerPage.FEEDBACK },
             onLogout = onLogout
         )
         ManagerPage.SETTINGS -> RestaurantSettingsScreen(info) { page = ManagerPage.HOME }
+        ManagerPage.RESTROOM_SETTINGS -> FacilityManagerSettingsScreen(info) { page = ManagerPage.HOME }
         ManagerPage.MENU -> RestaurantMenuScreen(info) { page = ManagerPage.HOME }
         ManagerPage.FEEDBACK -> RestaurantFeedbackScreen(info) { page = ManagerPage.HOME }
     }
@@ -61,6 +63,7 @@ fun RestaurantProfileScreen(info: ManagerInfo, onLogout: () -> Unit) {
 private fun ProfileHome(
     info: ManagerInfo,
     onSettings: () -> Unit,
+    onRestroomSettings: () -> Unit,
     onMenu: () -> Unit,
     onFeedback: () -> Unit,
     onLogout: () -> Unit
@@ -104,8 +107,13 @@ private fun ProfileHome(
 
         ProfileRow(
             title = "Restaurant settings",
-            subtitle = "Open status, food served, photo, rest rooms",
+            subtitle = "Open status, food served and photo",
             onClick = onSettings
+        )
+        ProfileRow(
+            title = "Restroom settings",
+            subtitle = "Room inventory, amenities, prices and photo",
+            onClick = onRestroomSettings
         )
         ProfileRow(
             title = "Food menu",

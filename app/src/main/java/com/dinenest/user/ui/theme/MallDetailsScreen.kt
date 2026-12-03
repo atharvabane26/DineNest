@@ -91,7 +91,12 @@ private fun rupees(d: Double): String =
 // onPaid is called after the payment dialog succeeds (the app then opens the Orders tab).
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MallDetailsScreen(mall: FoodMall, onBack: () -> Unit, onPaid: () -> Unit) {
+fun MallDetailsScreen(
+    mall: FoodMall,
+    onBack: () -> Unit,
+    onPaid: () -> Unit,
+    onBookRoom: () -> Unit
+) {
     val savedIds = rememberSavedIds()
     val saved = mall.id in savedIds
 
@@ -197,12 +202,26 @@ fun MallDetailsScreen(mall: FoodMall, onBack: () -> Unit, onPaid: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Text(
-                    "Order your food",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = headingColor
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Order your food",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = headingColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (mall.hasRestRooms) {
+                        Button(
+                            onClick = onBookRoom,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CartYellow,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) { Text("Book Room", fontWeight = FontWeight.Bold) }
+                    }
+                }
             }
 
             when {

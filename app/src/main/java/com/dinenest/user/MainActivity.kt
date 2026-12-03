@@ -32,6 +32,7 @@ import com.dinenest.user.ui.theme.MainScreen
 import com.dinenest.user.ui.theme.MallDetailsScreen
 import com.dinenest.user.ui.theme.RegisterScreen
 import com.dinenest.user.ui.theme.RestaurantHomeScreen
+import com.dinenest.user.ui.theme.FacilityManagerHomeScreen
 import com.dinenest.user.ui.theme.VerifyEmailScreen
 import com.google.firebase.auth.FirebaseAuth
 
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     var stage by remember { mutableStateOf(initialStage()) }
                     var selectedMall by remember { mutableStateOf<FoodMall?>(null) }
+                    var pendingHotelRoom by remember { mutableStateOf<FoodMall?>(null) }
 
                     // Which tab the main screen opens on: 0 = Home, 1 = Orders
                     var startTab by remember { mutableIntStateOf(0) }
@@ -99,6 +101,7 @@ class MainActivity : ComponentActivity() {
                         val listener = FirebaseAuth.AuthStateListener {
                             if (it.currentUser == null) {
                                 selectedMall = null
+                                pendingHotelRoom = null
                                 startTab = 0
                                 manager = null
                                 roleReady = false
@@ -163,16 +166,22 @@ class MainActivity : ComponentActivity() {
                             when {
                                 !roleReady -> LoadingScreen()
 
-                                info != null -> RestaurantHomeScreen(
-                                    info = info,
-                                    onLogout = {
+                                info != null -> {
+                                    val logout = {
                                         FirebaseAuth.getInstance().signOut()
                                         stage = AuthStage.LOGIN
                                     }
-                                )
+                                    if (info.isRestroomManager()) {
+                                        FacilityManagerHomeScreen(info = info, onLogout = logout)
+                                    } else {
+                                        RestaurantHomeScreen(info = info, onLogout = logout)
+                                    }
+                                }
 
                                 mall == null -> MainScreen(
                                     onMallClick = { selectedMall = it },
+                                    hotelToBook = pendingHotelRoom,
+                                    onHotelBookingOpened = { pendingHotelRoom = null },
                                     onLogout = {
                                         FirebaseAuth.getInstance().signOut()
                                         selectedMall = null
@@ -201,6 +210,11 @@ class MainActivity : ComponentActivity() {
                                         onPaid = {
                                             selectedMall = null
                                             startTab = 1
+                                        },
+                                        onBookRoom = {
+                                            pendingHotelRoom = mall
+                                            selectedMall = null
+                                            startTab = 2
                                         }
                                     )
                                 }

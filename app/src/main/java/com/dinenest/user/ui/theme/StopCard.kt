@@ -2,6 +2,7 @@ package com.dinenest.user.ui.theme
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
@@ -161,58 +163,85 @@ private fun InfoLine(label: String, value: String, valueColor: Color) {
 
 // A stand-alone rest room or EV station (from the "facilities" collection).
 @Composable
-fun FacilityStopCard(item: Facility, modifier: Modifier = Modifier) {
+fun FacilityStopCard(
+    item: Facility,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit = {}
+) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val availableColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
     val priceColor = if (isDark) Color(0xFFFFC83D) else Color(0xFFD08A00)
 
-    val what = "Restroom (sleeps ${item.capacity})"
+    val availableRooms = if (item.roomsAvailable >= 0) item.roomsAvailable else item.totalRooms
+    val what = "$availableRooms rooms" + if (item.hasEvCharging) " / EV" else ""
 
     StopCardShell(
         name = item.name,
         address = item.address,
-        photoBase64 = "",
+        photoBase64 = item.photoBase64,
         open = item.available,
         modifier = modifier
+            .graphicsLayer(alpha = if (enabled) 1f else 0.42f)
+            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
     ) {
-        InfoLine("Available", what, availableColor)
         InfoLine(
             "Price",
-            "₹${item.price.toInt()} ${priceUnitLabel(item.priceUnit)}".trim(),
+            facilityBasePrice(item),
             priceColor
         )
+        InfoLine("Available", what, availableColor)
     }
+}
+
+private fun facilityBasePrice(item: Facility): String {
+    val capacities = item.roomCapacities.ifEmpty {
+        listOf(item.capacity.takeIf { it in listOf(2, 4, 8) } ?: 2)
+    }.sorted()
+    val prices = capacities.flatMap { people ->
+        buildList {
+            if (item.nonAcRoomEnabled) {
+                add(
+                    when (people) {
+                        2 -> item.nonAcPriceFor2People
+                        4 -> item.nonAcPriceFor4People
+                        else -> item.nonAcPriceFor8People
+                    }
+                )
+            }
+            if (item.acRoomEnabled) {
+                add(
+                    when (people) {
+                        2 -> item.acPriceFor2People
+                        4 -> item.acPriceFor4People
+                        else -> item.acPriceFor8People
+                    }
+                )
+            }
+        }
+    }
+    return prices.firstOrNull { it > 0.0 }
+        ?.let { hourlyRate -> "₹${(hourlyRate * 3).toInt()}" }
+        ?: "Rates coming soon"
 }
 
 // A hotel that offers a rest room (and maybe EV charging and rooms), from "foodMalls".
 @Composable
-fun HotelStopCard(mall: FoodMall, modifier: Modifier = Modifier) {
+fun HotelStopCard(mall: FoodMall, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val ratingColor = if (isDark) Color(0xFFFFC83D) else Color(0xFFD08A00)
     val availableColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
 
-    val available = buildList {
-        add("Restroom")
-        if (mall.hasEvCharging) add("EV")
-    }.joinToString(", ")
+    val availableRooms = if (mall.roomsAvailable >= 0) mall.roomsAvailable else mall.totalRooms
 
     StopCardShell(
         name = mall.name,
         address = mall.address,
         photoBase64 = mall.imageBase64,
-        open = mall.isOpen,
-        modifier = modifier
+        open = mall.isOpen && mall.restroomOpen,
+        modifier = modifier.graphicsLayer(alpha = if (enabled) 1f else 0.42f)
     ) {
         InfoLine("Rating", mall.rating.toString(), ratingColor)
-        InfoLine("Available", available, availableColor)
-        if (mall.roomPrice > 0) {
-            InfoLine(
-                "Room",
-                "₹${mall.roomPrice.toInt()} / ${mall.roomPriceUnit.ifBlank { "12 hours" }}",
-                ratingColor
-            )
-        } else {
-            InfoLine("Room", "rates coming soon", ratingColor)
-        }
+        InfoLine("Available", "$availableRooms rooms", availableColor)
     }
 }

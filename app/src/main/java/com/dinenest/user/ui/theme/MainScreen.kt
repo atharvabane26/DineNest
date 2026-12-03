@@ -31,6 +31,8 @@ import com.dinenest.user.model.FoodMall
 @Composable
 fun MainScreen(
     onMallClick: (FoodMall) -> Unit,
+    hotelToBook: FoodMall?,
+    onHotelBookingOpened: () -> Unit,
     onLogout: () -> Unit,
     darkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit,
@@ -82,7 +84,12 @@ fun MainScreen(
                     locationGranted = locationGranted,
                     onRequestLocation = { permissionLauncher.launch(permissions) }
                 )
-                2 -> FacilitiesScreen()
+                2 -> FacilitiesScreen(
+                    locationGranted = locationGranted,
+                    onRequestLocation = { permissionLauncher.launch(permissions) },
+                    hotelToBook = hotelToBook,
+                    onHotelBookingOpened = onHotelBookingOpened
+                )
                 else -> ProfileScreen(
                     darkMode = darkMode,
                     onDarkModeChange = onDarkModeChange,

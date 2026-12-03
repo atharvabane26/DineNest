@@ -1,5 +1,6 @@
 package com.dinenest.user.ui.theme
 
+import android.location.Location
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -39,11 +39,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,7 +58,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.model.Facility
+import com.dinenest.user.model.FacilityBooking
 import com.dinenest.user.model.FoodMall
+import com.dinenest.user.data.FacilityBookingRepository
+import com.dinenest.user.data.rememberLiveLocation
+import com.dinenest.user.data.toRestroomFacility
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 
 // Colours from the design sketch. All text on the header and hero cards is white.
@@ -69,13 +74,19 @@ private val RestroomHotelPink = Color(0xFFED1186)
 
 private enum class FacilityFilter(val label: String, val type: String?) {
     ALL("All", null),
+    NEARBY("Nearby location", null),
     RESTROOM("Restroom", "restroom"),
     HOTEL("Restroom + Hotel", null)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FacilitiesScreen() {
+fun FacilitiesScreen(
+    locationGranted: Boolean,
+    onRequestLocation: () -> Unit,
+    hotelToBook: FoodMall? = null,
+    onHotelBookingOpened: () -> Unit = {}
+) {
     val focusManager = LocalFocusManager.current
 
     var all by remember { mutableStateOf<List<Facility>>(emptyList()) }
@@ -86,7 +97,12 @@ fun FacilitiesScreen() {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(FacilityFilter.ALL) }
     var searchFocused by remember { mutableStateOf(false) }
-    var showLocationInfo by remember { mutableStateOf(false) }
+    var selectedFacility by remember { mutableStateOf<Facility?>(null) }
+    var selectedHotelRoomBooking by remember { mutableStateOf(false) }
+    var trackedBookingId by remember { mutableStateOf("") }
+    var showTracking by remember { mutableStateOf(false) }
+    var userBookings by remember { mutableStateOf<List<FacilityBooking>>(emptyList()) }
+    val userId = remember { FirebaseAuth.getInstance().currentUser?.uid }
 
     DisposableEffect(Unit) {
         val db = FirebaseFirestore.getInstance()
@@ -114,7 +130,75 @@ fun FacilitiesScreen() {
         }
     }
 
-    BackHandler(enabled = searchFocused) { focusManager.clearFocus() }
+    DisposableEffect(userId) {
+        val registration = userId?.let { uid ->
+            FacilityBookingRepository.listenForUser(uid) { list, _ ->
+                val currentBookings = list.orEmpty()
+                userBookings = currentBookings
+                val needsRating = currentBookings
+                    .filter { it.status == "completed" && !it.rated }
+                    .maxByOrNull { it.createdAt }
+                if (needsRating != null) {
+                    trackedBookingId = needsRating.id
+                    showTracking = true
+                }
+            }
+        }
+        onDispose { registration?.remove() }
+    }
+
+    BackHandler(enabled = showTracking || selectedFacility != null || searchFocused) {
+        when {
+            showTracking -> {
+                showTracking = false
+                filter = FacilityFilter.ALL
+                query = ""
+            }
+            selectedFacility != null -> {
+                selectedFacility = null
+                selectedHotelRoomBooking = false
+            }
+            else -> focusManager.clearFocus()
+        }
+    }
+
+    val activeBooking = userBookings.filter { FacilityBookingRepository.isBlocking(it) }
+        .maxByOrNull { it.createdAt }
+
+    LaunchedEffect(hotelToBook?.id) {
+        val hotel = hotelToBook
+        if (hotel != null) {
+            selectedFacility = hotel.toRestroomFacility()
+            selectedHotelRoomBooking = true
+            filter = FacilityFilter.HOTEL
+            onHotelBookingOpened()
+        }
+    }
+
+    if (showTracking && trackedBookingId.isNotBlank()) {
+        FacilityTrackingScreen(
+            bookingId = trackedBookingId,
+            locationGranted = locationGranted,
+            onRequestLocation = onRequestLocation,
+            onBack = {
+                showTracking = false
+                filter = FacilityFilter.ALL
+                query = ""
+            }
+        )
+        return
+    }
+
+    val selected = selectedFacility
+    if (selected != null) {
+        FacilityBookingDetailsScreen(selected, hotelRoomBooking = selectedHotelRoomBooking) { bookingId ->
+            trackedBookingId = bookingId
+            selectedFacility = null
+            selectedHotelRoomBooking = false
+            showTracking = true
+        }
+        return
+    }
 
     val loading = loadingFacilities || loadingMalls
     val restrooms = all.filter { it.type == "restroom" }
@@ -122,9 +206,29 @@ fun FacilitiesScreen() {
     val hotels = malls.filter { it.hasRestRooms }
 
     val text = query.trim()
+    val currentLocation by rememberLiveLocation(enabled = locationGranted)
+    val nearbyCandidates = restrooms.filter { facility ->
+        (text.isEmpty() || facility.name.contains(text, ignoreCase = true) ||
+                facility.address.contains(text, ignoreCase = true) ||
+                facility.details.contains(text, ignoreCase = true)) &&
+                facility.latitude != 0.0 && facility.longitude != 0.0
+    }
+    val nearestRestroom = when {
+        activeBooking != null -> restrooms.firstOrNull { it.id == activeBooking.facilityId }
+        currentLocation != null -> nearbyCandidates.minByOrNull { distanceMeters(currentLocation!!, it) }
+        else -> null
+    }
+    val nearbyStat = when {
+        activeBooking != null && nearestRestroom != null -> "Your booked restroom: ${nearestRestroom.name}"
+        !locationGranted -> "Tap to allow location and find the nearest restroom"
+        currentLocation == null -> "Finding your location..."
+        nearestRestroom == null -> "No nearby restroom locations found"
+        else -> "Nearest restroom: ${nearestRestroom.name}"
+    }
 
-    val visibleFacilities = when (filter) {
+    val matchingFacilities = when (filter) {
         FacilityFilter.HOTEL -> emptyList()
+        FacilityFilter.NEARBY -> listOfNotNull(nearestRestroom)
         else -> stops.filter { facility ->
             (filter.type == null || facility.type == filter.type) &&
                     (text.isEmpty() ||
@@ -133,10 +237,13 @@ fun FacilitiesScreen() {
                             facility.details.contains(text, ignoreCase = true))
         }
     }
+    val visibleFacilities = if (activeBooking == null) matchingFacilities else
+        matchingFacilities.sortedByDescending { it.id == activeBooking.facilityId }
 
     // Hotel restroom details and the 12-hour price are read from foodMalls.
     val visibleHotels = when (filter) {
-        else -> hotels.filter { hotel ->
+        FacilityFilter.NEARBY, FacilityFilter.RESTROOM -> emptyList()
+        FacilityFilter.ALL, FacilityFilter.HOTEL -> hotels.filter { hotel ->
             text.isEmpty() ||
                     hotel.name.contains(text, ignoreCase = true) ||
                     hotel.address.contains(text, ignoreCase = true) ||
@@ -148,6 +255,7 @@ fun FacilitiesScreen() {
 
     val heading = when (filter) {
         FacilityFilter.ALL -> "All stops ($total)"
+        FacilityFilter.NEARBY -> "Nearest restroom ($total)"
         FacilityFilter.RESTROOM -> "Restroom ($total)"
         FacilityFilter.HOTEL -> "Restroom + Hotel ($total)"
     }
@@ -254,11 +362,13 @@ fun FacilitiesScreen() {
                                 item {
                                     HeroCard(
                                         title = "Nearby Location",
-                                        stat = "${stops.size + hotels.size} stops on the " +
-                                                "Mumbai-Pune route",
+                                        stat = nearbyStat,
                                         container = NearbyBlue,
-                                        selected = false,
-                                        onClick = { showLocationInfo = true }
+                                        selected = filter == FacilityFilter.NEARBY,
+                                        onClick = {
+                                            filter = FacilityFilter.NEARBY
+                                            if (!locationGranted) onRequestLocation()
+                                        }
                                     )
                                 }
                                 item {
@@ -299,7 +409,12 @@ fun FacilitiesScreen() {
                         if (total == 0) {
                             item {
                                 Text(
-                                    "Nothing found",
+                                    when {
+                                        filter != FacilityFilter.NEARBY -> "Nothing found"
+                                        !locationGranted -> "Allow location access to find the nearest restroom."
+                                        currentLocation == null -> "Getting your location..."
+                                        else -> "No restroom locations are available nearby."
+                                    },
                                     modifier = Modifier.fillMaxWidth().padding(24.dp),
                                     textAlign = TextAlign.Center
                                 )
@@ -308,13 +423,24 @@ fun FacilitiesScreen() {
                             items(visibleFacilities, key = { "f_${it.id}" }) { facility ->
                                 FacilityStopCard(
                                     item = facility,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    enabled = activeBooking == null || activeBooking.facilityId == facility.id,
+                                    onClick = {
+                                        if (activeBooking != null) {
+                                            trackedBookingId = activeBooking.id
+                                            showTracking = true
+                                        } else {
+                                            selectedHotelRoomBooking = false
+                                            selectedFacility = facility
+                                        }
+                                    }
                                 )
                             }
                             items(visibleHotels, key = { "h_${it.id}" }) { hotel ->
                                 HotelStopCard(
                                     mall = hotel,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    enabled = activeBooking == null
                                 )
                             }
                         }
@@ -324,22 +450,14 @@ fun FacilitiesScreen() {
         }
     }
 
-    if (showLocationInfo) {
-        AlertDialog(
-            onDismissRequest = { showLocationInfo = false },
-            title = { Text("Nearby location") },
-            text = {
-                Text(
-                    "Live location is not connected yet. Once it is switched on, this card " +
-                            "will show the rest rooms and EV stations closest to you."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showLocationInfo = false }) { Text("OK") }
-            }
-        )
-    }
 }
+
+private fun distanceMeters(location: Location, facility: Facility): Double {
+    val result = FloatArray(1)
+    Location.distanceBetween(location.latitude, location.longitude, facility.latitude, facility.longitude, result)
+    return result[0].toDouble()
+}
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

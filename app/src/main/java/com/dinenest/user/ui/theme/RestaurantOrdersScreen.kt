@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +65,7 @@ fun RestaurantOrdersScreen(info: ManagerInfo) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var actionError by remember { mutableStateOf("") }
+    var showingBookings by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     // Refreshes the ETA countdown
@@ -112,7 +114,27 @@ fun RestaurantOrdersScreen(info: ManagerInfo) {
             )
         }
     ) { padding ->
-        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FilterChip(
+                    selected = !showingBookings,
+                    onClick = { showingBookings = false },
+                    label = { Text("Orders") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = showingBookings,
+                    onClick = { showingBookings = true },
+                    label = { Text("Bookings") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (showingBookings) {
+                FacilityBookingsScreen(info, embedded = true, modifier = Modifier.weight(1f))
+            } else Box(modifier = Modifier.fillMaxSize()) {
             when {
                 loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 error.isNotEmpty() -> Text(
@@ -175,6 +197,7 @@ fun RestaurantOrdersScreen(info: ManagerInfo) {
                         }
                     }
                 }
+            }
             }
         }
     }

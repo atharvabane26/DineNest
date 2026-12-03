@@ -16,9 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.data.ImageUtils
 import com.dinenest.user.data.ManagerInfo
@@ -51,9 +48,6 @@ import com.dinenest.user.model.FoodMall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private fun priceString(d: Double): String =
-    if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
 
 // The manager's restaurant settings: open / closed, food served, photo and rest rooms.
 // Changes are saved straight away and the user app updates live.
@@ -110,10 +104,6 @@ private fun SettingsContent(hotelId: String, hotel: FoodMall, modifier: Modifier
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var roomsOn by remember { mutableStateOf(hotel.hasRestRooms) }
-    var priceText by remember {
-        mutableStateOf(if (hotel.roomPrice > 0.0) priceString(hotel.roomPrice) else "")
-    }
     var message by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
     var photoBusy by remember { mutableStateOf(false) }
@@ -217,40 +207,6 @@ private fun SettingsContent(hotelId: String, hotel: FoodMall, modifier: Modifier
                 ) { Text("Remove") }
             }
         }
-
-        SectionTitle("Rest rooms")
-        SettingRow("Rest rooms available", roomsOn) { roomsOn = it }
-        if (roomsOn) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = priceText,
-                onValueChange = { priceText = it },
-                label = { Text("Price in ₹ (${RestaurantRepository.ROOM_PRICE_UNIT})") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Same for every room: ${RestaurantRepository.ROOM_DETAILS}, sleeps up to " +
-                        "${RestaurantRepository.ROOM_CAPACITY} persons.",
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = {
-                val price = priceText.trim().toDoubleOrNull()
-                if (roomsOn && (price == null || price <= 0.0)) {
-                    report("Enter the rest room price in rupees.")
-                } else {
-                    RestaurantRepository.saveRooms(hotelId, roomsOn, price ?: 0.0) {
-                        report(it, "Rest room settings saved.")
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Save rest room settings") }
 
         if (message.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))

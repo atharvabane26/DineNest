@@ -7,8 +7,15 @@ import com.google.firebase.firestore.FirebaseFirestore
 data class ManagerInfo(
     val hotelId: String = "",
     val hotelName: String = "",
-    val email: String = ""
-)
+    val email: String = "",
+    val kind: String = "hotel",
+    val facilityId: String = "",
+    val facilityName: String = ""
+) {
+    fun managedId(): String = facilityId.ifBlank { hotelId }
+    fun displayName(): String = facilityName.ifBlank { hotelName }
+    fun isRestroomManager(): Boolean = kind == "restroom"
+}
 
 object RoleRepository {
     // Returns the manager's details, or null when the signed-in account is a normal customer.

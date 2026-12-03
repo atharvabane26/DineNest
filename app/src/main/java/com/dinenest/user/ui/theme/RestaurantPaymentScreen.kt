@@ -50,6 +50,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.data.ManagerInfo
 import com.dinenest.user.data.OrderRepository
+import com.dinenest.user.data.FacilityBookingRepository
+import com.dinenest.user.model.FacilityBooking
 import com.dinenest.user.model.Order
 import java.time.Instant
 import java.time.LocalDate
@@ -78,12 +80,24 @@ private fun timeOf(millis: Long): LocalDateTime =
 private fun payerName(order: Order): String =
     order.userName.ifBlank { order.userEmail.substringBefore("@") }
 
+private data class HotelPayment(
+    val id: String,
+    val payer: String,
+    val email: String,
+    val createdAt: Long,
+    val total: Double,
+    val details: String
+)
+
 // Payment history for the restaurant manager (like the Google Pay history).
 @Composable
 fun RestaurantPaymentScreen(info: ManagerInfo) {
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf("") }
+    var roomBookings by remember { mutableStateOf<List<FacilityBooking>>(emptyList()) }
+    var ordersLoading by remember { mutableStateOf(true) }
+    var bookingsLoading by remember { mutableStateOf(true) }
+    var orderError by remember { mutableStateOf("") }
+    var bookingError by remember { mutableStateOf("") }
 
     val today = remember { LocalDate.now() }
     var month by remember { mutableIntStateOf(today.monthValue) }
@@ -93,18 +107,45 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
 
     DisposableEffect(info.hotelId) {
         val registration = OrderRepository.listenForHotel(info.hotelId) { list, err ->
-            loading = false
+            ordersLoading = false
             if (err != null) {
-                error = err
+                orderError = err
             } else {
-                error = ""
+                orderError = ""
                 orders = list ?: emptyList()
             }
         }
         onDispose { registration.remove() }
     }
 
-    val received = orders.filter { it.status in RECEIVED_STATUSES }
+    DisposableEffect(info.hotelId) {
+        val registration = FacilityBookingRepository.listenForFacility(
+            info.hotelId,
+            hotelRoomBooking = true
+        ) { list, err ->
+            bookingsLoading = false
+            if (err != null) bookingError = err else {
+                bookingError = ""
+                roomBookings = list.orEmpty()
+            }
+        }
+        onDispose { registration.remove() }
+    }
+
+    val receivedOrders = orders.filter { it.status in RECEIVED_STATUSES }
+    val receivedBookings = roomBookings.filter { it.paymentStatus.equals("paid", ignoreCase = true) }
+    val received = receivedOrders.map {
+        HotelPayment(it.id, payerName(it), it.userEmail, it.createdAt, it.total, "Food order")
+    } + receivedBookings.map {
+        HotelPayment(
+            it.id,
+            it.userName.ifBlank { it.userEmail.substringBefore("@") },
+            it.userEmail,
+            it.createdAt,
+            it.total,
+            it.roomDetails.ifBlank { "Restroom room booking" }
+        )
+    }
 
     // If this month has no payments yet, open the latest month that has some
     var jumped by remember { mutableStateOf(false) }
@@ -131,8 +172,13 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
     val total = inPeriod.sumOf { it.total }
     val text = query.trim()
     val visible = inPeriod
-        .filter { text.isEmpty() || payerName(it).contains(text, ignoreCase = true) }
+        .filter {
+            text.isEmpty() || it.payer.contains(text, ignoreCase = true) ||
+                    it.email.contains(text, ignoreCase = true) || it.details.contains(text, ignoreCase = true)
+        }
         .sortedByDescending { it.createdAt }
+    val loading = ordersLoading || bookingsLoading
+    val error = orderError
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val green = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
@@ -209,12 +255,24 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
                     modifier = Modifier.padding(16.dp)
                 )
                 visible.isEmpty() -> Text(
-                    if (text.isEmpty()) "No payments in ${MONTH_NAMES[month - 1]} $year."
-                    else "No payments match \"$text\".",
+                    when {
+                        bookingError.isNotEmpty() -> "Room booking payments unavailable: $bookingError"
+                        text.isEmpty() -> "No payments in ${MONTH_NAMES[month - 1]} $year."
+                        else -> "No payments match \"$text\"."
+                    },
                     modifier = Modifier.align(Alignment.Center).padding(24.dp)
                 )
                 else -> LazyColumn {
-                    items(visible, key = { it.id }) { order -> PaymentRow(order, green) }
+                    if (bookingError.isNotEmpty()) {
+                        item {
+                            Text(
+                                "Room booking payments unavailable: $bookingError",
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    items(visible, key = { it.id }) { payment -> PaymentRow(payment, green) }
                 }
             }
         }
@@ -248,10 +306,10 @@ private fun PickerButton(label: String, options: List<String>, onPick: (Int) -> 
 }
 
 @Composable
-private fun PaymentRow(order: Order, green: Color) {
-    val time = timeOf(order.createdAt)
+private fun PaymentRow(payment: HotelPayment, green: Color) {
+    val time = timeOf(payment.createdAt)
     val date = "${time.dayOfMonth} " + time.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
-    val name = payerName(order)
+    val name = payment.payer
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -273,13 +331,14 @@ private fun PaymentRow(order: Order, green: Color) {
         Column(modifier = Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             Text(
-                date,
+                "$date • ${payment.details}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
         }
         Text(
-            "+" + payMoney(order.total),
+            "+" + payMoney(payment.total),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = green
