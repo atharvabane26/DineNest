@@ -162,13 +162,27 @@ object OrderRepository {
     // Customer side: the rating after the order is delivered or ended.
     fun submitRating(
         orderId: String,
+        hotelId: String,
         rating: Int,
         feedback: String,
         onResult: (String?) -> Unit
     ) {
-        orders.document(orderId).update(
+        val db = FirebaseFirestore.getInstance()
+        val batch = db.batch()
+        batch.update(
+            orders.document(orderId),
             mapOf("rating" to rating, "feedback" to feedback.trim(), "rated" to true)
         )
+        if (hotelId.isNotEmpty()) {
+            batch.update(
+                db.collection("foodMalls").document(hotelId),
+                mapOf(
+                    "ratingSum" to com.google.firebase.firestore.FieldValue.increment(rating.toLong()),
+                    "ratingCount" to com.google.firebase.firestore.FieldValue.increment(1L)
+                )
+            )
+        }
+        batch.commit()
             .addOnSuccessListener { onResult(null) }
             .addOnFailureListener { onResult(friendly(it)) }
     }

@@ -67,6 +67,12 @@ fun SettingsScreen(onBack: () -> Unit) {
             ChangeEmailSection()
 
             Spacer(Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(24.dp))
+
+            OfflineMapSection()
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

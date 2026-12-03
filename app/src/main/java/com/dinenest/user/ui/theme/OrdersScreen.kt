@@ -159,11 +159,7 @@ fun OrdersScreen(locationGranted: Boolean, onRequestLocation: () -> Unit) {
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(16.dp)
             )
-            order == null -> Text(
-                "No orders yet",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.align(Alignment.Center)
-            )
+            order == null -> EmptyOrderContent(locationGranted, onRequestLocation)
             else -> TrackingContent(order, locationGranted, onRequestLocation)
         }
     }
@@ -336,7 +332,7 @@ private fun TrackingContent(
 
     if (order.status == OrderRepository.DELIVERED || order.status == OrderRepository.COMPLETED) {
         RatingDialog(order.hotelName) { rating, feedback, done ->
-            OrderRepository.submitRating(order.id, rating, feedback, done)
+            OrderRepository.submitRating(order.id, order.hotelId, rating, feedback, done)
         }
     }
     if (order.status == OrderRepository.REJECTED) {
@@ -613,4 +609,105 @@ private fun RatingDialog(
             ) { Text("Submit") }
         }
     )
+}
+
+// No order yet: the same page, with the customer's own live location and empty cards.
+@Composable
+private fun EmptyOrderContent(locationGranted: Boolean, onRequestLocation: () -> Unit) {
+    val location by rememberLiveLocation(enabled = locationGranted)
+    val userPoint = location?.let { LatLng(it.latitude, it.longitude) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            color = BarYellow,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                "Way to your Hotel",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+        ) {
+            TrackingMap(
+                user = userPoint,
+                hotel = null,
+                route = emptyList(),
+                estimated = false,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (!locationGranted) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Allow location to see where you are",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        TextButton(onClick = onRequestLocation) { Text("Allow") }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(BarYellow),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Food hasn't been ordered yet!",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "No payment records",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
 }

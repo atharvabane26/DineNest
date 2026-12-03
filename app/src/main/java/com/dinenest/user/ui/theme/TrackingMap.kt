@@ -235,6 +235,15 @@ fun TrackingMap(
         }
     }
 
+    // No order yet: just show the customer's own location
+    LaunchedEffect(map, user, hotel) {
+        val m = map
+        if (m != null && hotel == null && user != null && !fitted) {
+            fitted = true
+            m.moveCamera(CameraUpdateFactory.newLatLngZoom(user, 15.0))
+        }
+    }
+
     AndroidView(
         modifier = modifier,
         factory = { _ ->

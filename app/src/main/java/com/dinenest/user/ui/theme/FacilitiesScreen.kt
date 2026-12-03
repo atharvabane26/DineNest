@@ -1,6 +1,7 @@
 package com.dinenest.user.ui.theme
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -59,13 +61,16 @@ import com.dinenest.user.model.Facility
 import com.dinenest.user.model.FoodMall
 import com.google.firebase.firestore.FirebaseFirestore
 
-private const val HOTEL_CAPACITY = 5
+// Colours from the design sketch. All text on the header and hero cards is white.
+private val HeaderGreen = Color(0x00000000)
+private val NearbyBlue = Color(0xFF1186ED)
+private val RestroomGreen = Color(0xFF2AC018)
+private val RestroomHotelPink = Color(0xFFED1186)
 
 private enum class FacilityFilter(val label: String, val type: String?) {
     ALL("All", null),
     RESTROOM("Restroom", "restroom"),
-    EV("EV", "ev"),
-    HOTEL("Hotel + Room", null)
+    HOTEL("Restroom + Hotel", null)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,14 +118,14 @@ fun FacilitiesScreen() {
 
     val loading = loadingFacilities || loadingMalls
     val restrooms = all.filter { it.type == "restroom" }
-    val evStations = all.filter { it.type == "ev" }
+    val stops = all.filter { it.type != "ev" }
     val hotels = malls.filter { it.hasRestRooms }
 
     val text = query.trim()
 
     val visibleFacilities = when (filter) {
         FacilityFilter.HOTEL -> emptyList()
-        else -> all.filter { facility ->
+        else -> stops.filter { facility ->
             (filter.type == null || facility.type == filter.type) &&
                     (text.isEmpty() ||
                             facility.name.contains(text, ignoreCase = true) ||
@@ -131,7 +136,6 @@ fun FacilitiesScreen() {
 
     // Hotel restroom details and the 12-hour price are read from foodMalls.
     val visibleHotels = when (filter) {
-        FacilityFilter.EV -> emptyList()
         else -> hotels.filter { hotel ->
             text.isEmpty() ||
                     hotel.name.contains(text, ignoreCase = true) ||
@@ -145,8 +149,7 @@ fun FacilitiesScreen() {
     val heading = when (filter) {
         FacilityFilter.ALL -> "All stops ($total)"
         FacilityFilter.RESTROOM -> "Restroom ($total)"
-        FacilityFilter.EV -> "EV charging ($total)"
-        FacilityFilter.HOTEL -> "Hotel + Room ($total)"
+        FacilityFilter.HOTEL -> "Restroom + Hotel ($total)"
     }
 
     val cheapestRest = restrooms.minByOrNull { it.price }
@@ -157,14 +160,6 @@ fun FacilitiesScreen() {
         cheapestRest != null ->
             "${restrooms.size} rest room(s) • From ₹${cheapestRest.price.toInt()} ${cheapestRest.priceUnit}"
         else -> "No rest rooms added yet"
-    }
-
-    val cheapestEv = evStations.minByOrNull { it.price }
-    val evStat = if (cheapestEv == null) {
-        "No EV stations added yet"
-    } else {
-        "${evStations.size} station(s) • ${evStations.sumOf { it.capacity }} ports • " +
-                "From ₹${cheapestEv.price.toInt()} ${cheapestEv.priceUnit}"
     }
 
     val cheapestHotel = hotels
@@ -179,7 +174,18 @@ fun FacilitiesScreen() {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("Restroom and EV", fontWeight = FontWeight.Bold) }
+                title = {
+                    Text(
+                        "Restroom and EV",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = HeaderGreen,
+                    titleContentColor = Color.White
+                )
             )
         }
     ) { padding ->
@@ -190,7 +196,7 @@ fun FacilitiesScreen() {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search rest rooms, EV and hotels") },
+                    placeholder = { Text("Search rest rooms and hotels") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
@@ -247,51 +253,36 @@ fun FacilitiesScreen() {
                             ) {
                                 item {
                                     HeroCard(
-                                        label = "Live location",
-                                        title = "Nearby location",
-                                        description = "Turn on live location to see the closest " +
-                                                "rest rooms and EV stations on your route.",
-                                        stat = "${all.size + hotels.size} stops on the " +
+                                        title = "Nearby Location",
+                                        stat = "${stops.size + hotels.size} stops on the " +
                                                 "Mumbai-Pune route",
-                                        container = MaterialTheme.colorScheme.primaryContainer,
-                                        content = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        container = NearbyBlue,
+                                        selected = false,
                                         onClick = { showLocationInfo = true }
                                     )
                                 }
                                 item {
                                     HeroCard(
-                                        label = "Stay",
                                         title = "Restroom",
-                                        description = "Rest for a few hours before the next " +
-                                                "stretch of your ride.",
                                         stat = restStat,
-                                        container = MaterialTheme.colorScheme.secondaryContainer,
-                                        content = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        onClick = { filter = FacilityFilter.RESTROOM }
+                                        container = RestroomGreen,
+                                        selected = filter == FacilityFilter.RESTROOM,
+                                        onClick = {
+                                            filter = if (filter == FacilityFilter.RESTROOM)
+                                                FacilityFilter.ALL else FacilityFilter.RESTROOM
+                                        }
                                     )
                                 }
                                 item {
                                     HeroCard(
-                                        label = "Charge",
-                                        title = "EV",
-                                        description = "Park and charge your car while you eat " +
-                                                "or rest.",
-                                        stat = evStat,
-                                        container = MaterialTheme.colorScheme.tertiaryContainer,
-                                        content = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        onClick = { filter = FacilityFilter.EV }
-                                    )
-                                }
-                                item {
-                                    HeroCard(
-                                        label = "Sleep",
-                                        title = "Hotel + Room",
-                                        description = "Pick a highway hotel that offers rooms " +
-                                                "and sleep before the next stretch.",
+                                        title = "Restroom + Hotel",
                                         stat = hotelStat,
-                                        container = MaterialTheme.colorScheme.surfaceVariant,
-                                        content = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        onClick = { filter = FacilityFilter.HOTEL }
+                                        container = RestroomHotelPink,
+                                        selected = filter == FacilityFilter.HOTEL,
+                                        onClick = {
+                                            filter = if (filter == FacilityFilter.HOTEL)
+                                                FacilityFilter.ALL else FacilityFilter.HOTEL
+                                        }
                                     )
                                 }
                             }
@@ -315,13 +306,13 @@ fun FacilitiesScreen() {
                             }
                         } else {
                             items(visibleFacilities, key = { "f_${it.id}" }) { facility ->
-                                FacilityCard(
+                                FacilityStopCard(
                                     item = facility,
                                     modifier = Modifier.padding(horizontal = 16.dp)
                                 )
                             }
                             items(visibleHotels, key = { "h_${it.id}" }) { hotel ->
-                                HotelRoomCard(
+                                HotelStopCard(
                                     mall = hotel,
                                     modifier = Modifier.padding(horizontal = 16.dp)
                                 )
@@ -353,21 +344,20 @@ fun FacilitiesScreen() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HeroCard(
-    label: String,
     title: String,
-    description: String,
     stat: String,
     container: Color,
-    content: Color,
+    selected: Boolean,
     onClick: () -> Unit
 ) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = Color.White),
+        border = if (selected) BorderStroke(3.dp, MaterialTheme.colorScheme.onBackground) else null,
         modifier = Modifier
-            .width(280.dp)
-            .height(190.dp)
+            .width(260.dp)
+            .height(110.dp)
     ) {
         Column(
             modifier = Modifier
@@ -375,32 +365,24 @@ private fun HeroCard(
                 .padding(18.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(description, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
-            }
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
             Text(
                 stat,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
+                color = Color.White,
                 maxLines = 2
             )
         }
     }
 }
 
-private fun priceUnitLabel(unit: String): String {
+internal fun priceUnitLabel(unit: String): String {
     val trimmed = unit.trim()
     val cleaned = if (trimmed.startsWith("per ", ignoreCase = true)) {
         trimmed.substring(4).trim()
@@ -408,172 +390,4 @@ private fun priceUnitLabel(unit: String): String {
         trimmed
     }
     return if (cleaned.isEmpty()) "" else "/ $cleaned"
-}
-
-@Composable
-private fun StatusPill(label: String, positive: Boolean) {
-    val tone = if (positive) Color(0xFF16A34A) else Color(0xFFDC2626)
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = tone.copy(alpha = 0.15f)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = tone,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-        )
-    }
-}
-
-@Composable
-fun FacilityCard(
-    item: Facility,
-    modifier: Modifier = Modifier
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Column {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            item.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(item.address, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    StatusPill(
-                        label = if (item.available) "Available" else "Unavailable",
-                        positive = item.available
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Text(item.details)
-                Text(
-                    if (item.type == "restroom") {
-                        "Sleeps up to ${item.capacity} person(s)"
-                    } else {
-                        "${item.capacity} charging port(s)"
-                    }
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        if (item.available) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Text(
-                    text = "₹${item.price.toInt()}",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (item.available) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = priceUnitLabel(item.priceUnit),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (item.available) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 2.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HotelRoomCard(
-    mall: FoodMall,
-    modifier: Modifier = Modifier
-) {
-    val hasPrice = mall.roomPrice > 0
-    val open = mall.isOpen
-    val capacity = if (mall.roomCapacity > 0) mall.roomCapacity else HOTEL_CAPACITY
-    val amenities = mall.roomDetails.ifBlank { "Amenities not listed" }
-
-    Card(modifier = modifier.fillMaxWidth()) {
-        Column {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    "HOTEL + ROOM",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            mall.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(mall.address, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    StatusPill(
-                        label = if (open) "Open" else "Closed",
-                        positive = open
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Text("Rating: ${mall.rating}")
-                Text(amenities)
-                Text("Sleeps up to $capacity person(s)")
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        if (hasPrice && open) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                if (hasPrice) {
-                    val tone = if (open) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                    Text(
-                        text = "₹${mall.roomPrice.toInt()}",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = tone
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "/ ${mall.roomPriceUnit.ifBlank { "12 hours" }}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = tone,
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
-                } else {
-                    Text(
-                        text = "Room rates coming soon",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
 }

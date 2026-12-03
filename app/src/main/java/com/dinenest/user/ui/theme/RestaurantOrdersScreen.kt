@@ -336,27 +336,60 @@ private fun ProgressCard(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Order is Ready") }
             } else {
-                Text(
-                    "Order is ready",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = AcceptGreen
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = onEnd, modifier = Modifier.weight(1f)) {
-                        Text("End")
+                    val meters = customerDistanceMeters(order)
+                    val near = meters != null && meters <= DELIVERY_RADIUS_METERS
+                    Text(
+                        "Order is ready",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = AcceptGreen
+                    )
+                    Text(
+                        when {
+                            meters == null -> "Waiting for the customer's location"
+                            near -> "Customer is nearby (${distanceLabel(meters)})"
+                            else -> "Customer is ${distanceLabel(meters)} away. " +
+                                    "Delivered turns on within ${distanceLabel(DELIVERY_RADIUS_METERS)}."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = onEnd, modifier = Modifier.weight(1f)) {
+                            Text("End")
+                        }
+                        Button(
+                            onClick = onDelivered,
+                            enabled = near,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AcceptGreen,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Delivered") }
                     }
-                    Button(
-                        onClick = onDelivered,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AcceptGreen,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Delivered") }
                 }
-            }
         }
     }
 }
+
+// Delivered works only when the customer is within this distance of the restaurant,
+// because the map is not exact. Change the number (in meters) to adjust it.
+private const val DELIVERY_RADIUS_METERS = 1500.0
+
+// Distance between the customer's last live location and the hotel, or null if unknown
+private fun customerDistanceMeters(order: Order): Double? {
+    val hasCustomer = order.userLat != 0.0 || order.userLng != 0.0
+    val hasHotel = order.hotelLat != 0.0 || order.hotelLng != 0.0
+    if (!hasCustomer || !hasHotel) return null
+    val result = FloatArray(1)
+    android.location.Location.distanceBetween(
+        order.userLat, order.userLng, order.hotelLat, order.hotelLng, result
+    )
+    return result[0].toDouble()
+}
+
+private fun distanceLabel(meters: Double): String =
+    if (meters < 1000) "${meters.toInt()} m"
+    else String.format(Locale.US, "%.1f km", meters / 1000.0)

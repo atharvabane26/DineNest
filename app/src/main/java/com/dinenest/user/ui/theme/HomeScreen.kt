@@ -2,6 +2,7 @@ package com.dinenest.user.ui.theme
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -20,18 +21,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.dinenest.user.data.NotificationPrefs
+import com.dinenest.user.data.OrderRepository
 import com.dinenest.user.model.FoodMall
+import com.dinenest.user.model.Order
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+
+private const val DAY_MS = 24L * 60L * 60L * 1000L
 
 @Composable
 fun HomeScreen(onMallClick: (FoodMall) -> Unit) {
+    val context = LocalContext.current
+    val uid = remember { FirebaseAuth.getInstance().currentUser?.uid }
+
     var malls by remember { mutableStateOf<List<FoodMall>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var showNotifications by remember { mutableStateOf(false) }
+
+    // Thank-you messages: orders the customer has rated (a declined order has no rating)
+    var rated by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var seen by remember { mutableStateOf(NotificationPrefs.seenIds(context, uid)) }
 
     DisposableEffect(Unit) {
         val registration = FirebaseFirestore.getInstance()
@@ -45,6 +60,29 @@ fun HomeScreen(onMallClick: (FoodMall) -> Unit) {
                 malls = snapshot?.toObjects(FoodMall::class.java) ?: emptyList()
             }
         onDispose { registration.remove() }
+    }
+
+    DisposableEffect(uid) {
+        val registration = if (uid != null) {
+            OrderRepository.listenForUser(uid) { list, _ ->
+                rated = (list ?: emptyList())
+                    .filter { it.rated && it.rating > 0 }
+                    .sortedByDescending { it.createdAt }
+            }
+        } else null
+        onDispose { registration?.remove() }
+    }
+
+    val now = System.currentTimeMillis()
+    val unread = rated.filter { it.id !in seen && now - it.createdAt < DAY_MS }
+
+    fun closeNotifications() {
+        if (unread.isNotEmpty()) {
+            val ids = unread.map { it.id }
+            NotificationPrefs.markSeen(context, uid, ids)
+            seen = seen + ids
+        }
+        showNotifications = false
     }
 
     val text = query.trim()
@@ -62,7 +100,8 @@ fun HomeScreen(onMallClick: (FoodMall) -> Unit) {
             AppTopBar(
                 query = query,
                 onQueryChange = { query = it },
-                onNotificationClick = { showNotifications = true }
+                onNotificationClick = { showNotifications = true },
+                hasUnread = unread.isNotEmpty()
             )
         }
     ) { padding ->
@@ -93,11 +132,21 @@ fun HomeScreen(onMallClick: (FoodMall) -> Unit) {
 
     if (showNotifications) {
         AlertDialog(
-            onDismissRequest = { showNotifications = false },
+            onDismissRequest = { closeNotifications() },
             title = { Text("Notifications") },
-            text = { Text("You have no new notifications.") },
+            text = {
+                if (unread.isEmpty()) {
+                    Text("You have no new notifications.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        unread.forEach {
+                            Text("Thank you for choosing ${it.hotelName}. Do visit again!")
+                        }
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { showNotifications = false }) { Text("OK") }
+                TextButton(onClick = { closeNotifications() }) { Text("OK") }
             }
         )
     }

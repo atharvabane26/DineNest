@@ -54,7 +54,7 @@ private val ClosedRed = Color(0xFFDC2626)
 
 // Decodes the photo stored in Firestore (a Base64 text) without blocking the screen.
 @Composable
-private fun rememberFoodImage(base64: String): ImageBitmap? {
+internal fun rememberFoodImage(base64: String): ImageBitmap? {
     val image by produceState<ImageBitmap?>(null, base64) {
         value = if (base64.isBlank()) {
             null
@@ -148,7 +148,7 @@ fun MallCard(mall: FoodMall, onClick: () -> Unit) {
                     buildAnnotatedString {
                         append("Rating : ")
                         withStyle(SpanStyle(color = ratingColor, fontWeight = FontWeight.Bold)) {
-                            append(mall.rating.toString())
+                            append(String.format(java.util.Locale.US, "%.1f", mall.shownRating()))
                         }
                     },
                     style = MaterialTheme.typography.bodyMedium

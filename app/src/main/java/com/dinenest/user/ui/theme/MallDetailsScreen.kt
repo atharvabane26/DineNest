@@ -36,6 +36,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,8 +102,9 @@ fun MallDetailsScreen(mall: FoodMall, onBack: () -> Unit, onPaid: () -> Unit) {
     // item id -> quantity. Only items with at least 1 are kept.
     val cart = remember { mutableStateMapOf<String, Int>() }
 
-    // null = nothing chosen yet (Veg opens by default), "" = all closed
-    var openSection by remember { mutableStateOf<String?>(null) }
+    // "veg" (default) or "nonveg" = show only that type, null = nothing selected -> show all.
+    // Only used when the hotel has both types; tap the selected button again to clear it.
+    var typeFilter by remember { mutableStateOf<String?>("veg") }
     var showCart by remember { mutableStateOf(false) }
     var showPayment by remember { mutableStateOf(false) }
     var orderError by remember { mutableStateOf("") }
@@ -139,8 +141,14 @@ fun MallDetailsScreen(mall: FoodMall, onBack: () -> Unit, onPaid: () -> Unit) {
     val menu = items.filter { it.available }
     val vegItems = menu.filter { it.type == "veg" }.sortedBy { it.name.lowercase() }
     val nonVegItems = menu.filter { it.type == "nonveg" }.sortedBy { it.name.lowercase() }
-    val defaultSection = if (vegItems.isNotEmpty()) "veg" else "nonveg"
-    val activeSection = openSection ?: defaultSection
+    // Buttons only appear when the hotel actually has both veg and non-veg items.
+    val hasBoth = vegItems.isNotEmpty() && nonVegItems.isNotEmpty()
+    val shownItems = when {
+        !hasBoth -> vegItems + nonVegItems
+        typeFilter == "veg" -> vegItems
+        typeFilter == "nonveg" -> nonVegItems
+        else -> vegItems + nonVegItems
+    }
 
     fun quantityOf(id: String): Int = cart[id] ?: 0
 
@@ -209,36 +217,41 @@ fun MallDetailsScreen(mall: FoodMall, onBack: () -> Unit, onPaid: () -> Unit) {
                     Text("The menu for this hotel has not been added yet.")
                 }
                 else -> {
-                    if (vegItems.isNotEmpty()) {
+                    if (hasBoth) {
                         item {
-                            MenuSectionCard(
-                                title = "Veg",
-                                markColor = VegColor,
-                                list = vegItems,
-                                expanded = activeSection == "veg",
-                                onToggle = {
-                                    openSection = if (activeSection == "veg") "" else "veg"
-                                },
-                                quantityOf = ::quantityOf,
-                                onPlus = ::add,
-                                onMinus = ::remove
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(
+                                    selected = typeFilter == "veg",
+                                    onClick = {
+                                        typeFilter = if (typeFilter == "veg") null else "veg"
+                                    },
+                                    label = { Text("Veg") },
+                                    leadingIcon = { FoodTypeMark(VegColor) }
+                                )
+                                FilterChip(
+                                    selected = typeFilter == "nonveg",
+                                    onClick = {
+                                        typeFilter = if (typeFilter == "nonveg") null else "nonveg"
+                                    },
+                                    label = { Text("Non-veg") },
+                                    leadingIcon = { FoodTypeMark(NonVegColor) }
+                                )
+                            }
                         }
                     }
-                    if (nonVegItems.isNotEmpty()) {
-                        item {
-                            MenuSectionCard(
-                                title = "Non-veg",
-                                markColor = NonVegColor,
-                                list = nonVegItems,
-                                expanded = activeSection == "nonveg",
-                                onToggle = {
-                                    openSection = if (activeSection == "nonveg") "" else "nonveg"
-                                },
-                                quantityOf = ::quantityOf,
-                                onPlus = ::add,
-                                onMinus = ::remove
-                            )
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                shownItems.forEachIndexed { index, item ->
+                                    if (index > 0) HorizontalDivider()
+                                    FoodRow(
+                                        item = item,
+                                        quantity = quantityOf(item.id),
+                                        onPlus = { add(item) },
+                                        onMinus = { remove(item) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -366,64 +379,6 @@ private fun FoodTypeMark(color: Color) {
     }
 }
 
-// One dropdown section (Veg or Non-veg). Tapping the header opens or closes it.
-@Composable
-private fun MenuSectionCard(
-    title: String,
-    markColor: Color,
-    list: List<MenuItem>,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    quantityOf: (String) -> Int,
-    onPlus: (MenuItem) -> Unit,
-    onMinus: (MenuItem) -> Unit
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggle() }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FoodTypeMark(markColor)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    "${list.size}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp
-                    else Icons.Filled.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Collapse" else "Expand"
-                )
-            }
-            AnimatedVisibility(visible = expanded) {
-                Column {
-                    list.forEach { item ->
-                        HorizontalDivider()
-                        FoodRow(
-                            item = item,
-                            quantity = quantityOf(item.id),
-                            onPlus = { onPlus(item) },
-                            onMinus = { onMinus(item) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 // Name and price on the first line, the  + 0 -  stepper below it on the right.
 // The price turns green once the item is in the cart.
 @Composable
@@ -433,6 +388,8 @@ private fun FoodRow(item: MenuItem, quantity: Int, onPlus: () -> Unit, onMinus: 
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            FoodTypeMark(if (item.type == "nonveg") NonVegColor else VegColor)
+            Spacer(Modifier.width(10.dp))
             Text(
                 item.name,
                 style = MaterialTheme.typography.titleMedium,

@@ -39,7 +39,8 @@ import com.dinenest.user.R
 fun AppTopBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    onNotificationClick: () -> Unit
+    onNotificationClick: () -> Unit,
+    hasUnread: Boolean = false
 ) {
     val focusManager = LocalFocusManager.current
 
@@ -72,7 +73,21 @@ fun AppTopBar(
                 )
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onNotificationClick) {
-                    Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
+                    androidx.compose.foundation.layout.Box(modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Outlined.Notifications,
+                            contentDescription = if (hasUnread) "Notifications, new message"
+                            else "Notifications",
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                        if (hasUnread) {
+                            Surface(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = androidx.compose.ui.graphics.Color(0xFFFF0000),
+                                modifier = Modifier.align(Alignment.TopEnd).size(11.dp)
+                            ) {}
+                        }
+                    }
                 }
             }
 

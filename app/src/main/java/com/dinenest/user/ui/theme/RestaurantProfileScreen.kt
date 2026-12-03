@@ -35,9 +35,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.data.ManagerInfo
 
-private enum class ManagerPage { HOME, SETTINGS, MENU }
+private enum class ManagerPage { HOME, SETTINGS, MENU, FEEDBACK }
 
-// The manager's Profile tab: simple, with two rows that open the restaurant controls.
+// The manager's Profile tab: simple, with rows that open the restaurant controls.
 @Composable
 fun RestaurantProfileScreen(info: ManagerInfo, onLogout: () -> Unit) {
     var page by remember { mutableStateOf(ManagerPage.HOME) }
@@ -48,10 +48,12 @@ fun RestaurantProfileScreen(info: ManagerInfo, onLogout: () -> Unit) {
             info = info,
             onSettings = { page = ManagerPage.SETTINGS },
             onMenu = { page = ManagerPage.MENU },
+            onFeedback = { page = ManagerPage.FEEDBACK },
             onLogout = onLogout
         )
         ManagerPage.SETTINGS -> RestaurantSettingsScreen(info) { page = ManagerPage.HOME }
         ManagerPage.MENU -> RestaurantMenuScreen(info) { page = ManagerPage.HOME }
+        ManagerPage.FEEDBACK -> RestaurantFeedbackScreen(info) { page = ManagerPage.HOME }
     }
 }
 
@@ -60,6 +62,7 @@ private fun ProfileHome(
     info: ManagerInfo,
     onSettings: () -> Unit,
     onMenu: () -> Unit,
+    onFeedback: () -> Unit,
     onLogout: () -> Unit
 ) {
     Column(
@@ -108,6 +111,11 @@ private fun ProfileHome(
             title = "Food menu",
             subtitle = "Items, prices and availability",
             onClick = onMenu
+        )
+        ProfileRow(
+            title = "Feedback",
+            subtitle = "Ratings and comments from customers",
+            onClick = onFeedback
         )
         ProfileRow(title = "Log out", subtitle = null, onClick = onLogout, showArrow = false)
         Spacer(Modifier.height(24.dp))

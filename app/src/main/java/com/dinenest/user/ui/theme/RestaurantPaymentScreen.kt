@@ -105,6 +105,23 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
     }
 
     val received = orders.filter { it.status in RECEIVED_STATUSES }
+
+    // If this month has no payments yet, open the latest month that has some
+    var jumped by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(received) {
+        if (!jumped && received.isNotEmpty()) {
+            jumped = true
+            val hasThisMonth = received.any {
+                val t = timeOf(it.createdAt)
+                t.year == year && t.monthValue == month
+            }
+            if (!hasThisMonth) {
+                val latest = timeOf(received.maxOf { it.createdAt })
+                year = latest.year
+                month = latest.monthValue
+            }
+        }
+    }
     val years = (received.map { timeOf(it.createdAt).year } + today.year)
         .distinct().sortedDescending()
     val inPeriod = received.filter {
@@ -122,30 +139,39 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp).padding(top = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PickerButton(MONTH_NAMES[month - 1], MONTH_NAMES) { month = it + 1 }
-            PickerButton(year.toString(), years.map { it.toString() }) { year = years[it] }
-        }
+            // Month and year at the top left
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PickerButton(MONTH_NAMES[month - 1].take(3), MONTH_NAMES) { month = it + 1 }
+                PickerButton(year.toString(), years.map { it.toString() }) { year = years[it] }
+            }
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(
-                "Total received",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                payMoney(total),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = green
-            )
-            Text(
-                "${inPeriod.size} payment(s) in ${MONTH_NAMES[month - 1]} $year",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Total received on the right
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    "Total received",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    payMoney(total),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = green
+                )
+                Text(
+                    "${inPeriod.size} payment(s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         OutlinedTextField(
