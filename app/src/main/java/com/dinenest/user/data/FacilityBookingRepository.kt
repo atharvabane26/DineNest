@@ -149,7 +149,7 @@ object FacilityBookingRepository {
         hotelRoomBooking: Boolean = false,
         onChange: (List<FacilityBooking>?, String?) -> Unit
     ): ListenerRegistration = bookings.whereEqualTo("facilityId", facilityId)
-        .let { query -> if (hotelRoomBooking) query.whereEqualTo("bookingType", "hotel_room") else query }
+        .whereEqualTo("bookingType", if (hotelRoomBooking) "hotel_room" else "facility")
         .addSnapshotListener { snapshot, error ->
             if (error != null) onChange(null, friendly(error))
             else onChange(snapshot?.toObjects(FacilityBooking::class.java) ?: emptyList(), null)
