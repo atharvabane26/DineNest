@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable // SPLASH
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,9 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                    // SPLASH: true while the splash video is playing
+                    var showSplash by rememberSaveable { mutableStateOf(true) }
+
                     var stage by remember { mutableStateOf(initialStage()) }
                     var selectedMall by remember { mutableStateOf<FoodMall?>(null) }
                     var pendingHotelRoom by remember { mutableStateOf<FoodMall?>(null) }
@@ -220,6 +224,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+
+                    // SPLASH: the video plays on top of the app, then disappears when it ends
+                    if (showSplash) {
+                        SplashScreen(onFinished = { showSplash = false })
                     }
                 }
             }
