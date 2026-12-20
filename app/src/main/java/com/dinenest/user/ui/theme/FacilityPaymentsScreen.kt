@@ -1,6 +1,10 @@
 package com.dinenest.user.ui.theme
 
 import androidx.compose.foundation.background
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,19 +125,50 @@ fun FacilityPaymentsScreen(info: ManagerInfo) {
         Color(0xFF4ADE80)
     } else Color(0xFF15803D)
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    val allTimeTotal = paid.sumOf { it.total }
+
+    Scaffold(topBar = { FacilityHeader() }) { padding ->
+    Column(modifier = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
+        // Totals at the top: the chosen month, and everything received so far
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
         ) {
-            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                PaymentPickerButton(FacilityPayMonths[month - 1].take(3), FacilityPayMonths) { month = it + 1 }
-                PaymentPickerButton(year.toString(), years.map { it.toString() }) { year = years[it] }
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text("Total received", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(payMoney(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = receivedColor)
-                Text("${inPeriod.size} payment(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Total received",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PaymentPickerButton(FacilityPayMonths[month - 1].take(3), FacilityPayMonths) { month = it + 1 }
+                    PaymentPickerButton(year.toString(), years.map { it.toString() }) { year = years[it] }
+                }
+                Text(
+                    if (loading) "…" else payMoney(total),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = receivedColor
+                )
+                Text(
+                    if (loading) "Loading payments" else "${inPeriod.size} payment(s) this month",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                Row {
+                    Text(
+                        "All time (${paid.size} payments)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (loading) "…" else payMoney(allTimeTotal),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
@@ -177,6 +212,7 @@ fun FacilityPaymentsScreen(info: ManagerInfo) {
             }
         }
     }
+    }
 }
 
 @Composable
@@ -203,22 +239,27 @@ private fun PaymentRow(booking: FacilityBooking, green: Color) {
     val date = paymentDate(booking)
     val dateLabel = "${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}"
     val name = customerName(booking)
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        Box(
-            modifier = Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Box(
+                modifier = Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text("$dateLabel • Room booking", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Text("+${payMoney(booking.total)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = green)
         }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Text(dateLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Text("+${payMoney(booking.total)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = green)
     }
-    HorizontalDivider(modifier = Modifier.padding(start = 72.dp))
 }

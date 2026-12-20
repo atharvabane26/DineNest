@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,12 +54,15 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,6 +104,7 @@ fun MallDetailsScreen(
 ) {
     val savedIds = rememberSavedIds()
     val saved = mall.id in savedIds
+    var liveMall by remember(mall.id) { mutableStateOf(mall) }
 
     var items by remember { mutableStateOf<List<MenuItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -112,6 +118,9 @@ fun MallDetailsScreen(
     var typeFilter by remember { mutableStateOf<String?>("veg") }
     var showCart by remember { mutableStateOf(false) }
     var showPayment by remember { mutableStateOf(false) }
+    var showServiceMode by remember { mutableStateOf(false) }
+    var serviceMode by remember { mutableStateOf("pickup") }
+    var partySize by remember { mutableIntStateOf(0) }
     var orderError by remember { mutableStateOf("") }
 
     // The customer can have only one order in progress at a time
@@ -129,7 +138,12 @@ fun MallDetailsScreen(
     }
 
     DisposableEffect(mall.id) {
-        val registration = FirebaseFirestore.getInstance()
+        val db = FirebaseFirestore.getInstance()
+        val mallRegistration = db.collection("foodMalls").document(mall.id)
+            .addSnapshotListener { snapshot, _ ->
+                snapshot?.toObject(FoodMall::class.java)?.let { liveMall = it }
+            }
+        val menuRegistration = db
             .collection("foodMalls").document(mall.id).collection("menu")
             .addSnapshotListener { snapshot, e ->
                 loading = false
@@ -140,7 +154,10 @@ fun MallDetailsScreen(
                 error = ""
                 items = snapshot?.toObjects(MenuItem::class.java) ?: emptyList()
             }
-        onDispose { registration.remove() }
+        onDispose {
+            mallRegistration.remove()
+            menuRegistration.remove()
+        }
     }
 
     val menu = items.filter { it.available }
@@ -181,6 +198,7 @@ fun MallDetailsScreen(
             DetailsHeader(
                 name = mall.name,
                 address = mall.address,
+                rating = liveMall.shownRating(),
                 saved = saved,
                 onBack = onBack,
                 onToggleSave = {
@@ -292,8 +310,20 @@ fun MallDetailsScreen(
                     orderError = "You already have an order in progress at $busyAt. " +
                             "You can order again once it is finished."
                 } else {
-                    showPayment = true
+                    showServiceMode = true
                 }
+            }
+        )
+    }
+
+    if (showServiceMode) {
+        ServiceModeDialog(
+            onCancel = { showServiceMode = false },
+            onContinue = { mode, people ->
+                serviceMode = mode
+                partySize = people
+                showServiceMode = false
+                showPayment = true
             }
         )
     }
@@ -309,7 +339,9 @@ fun MallDetailsScreen(
                     lines = lines.map { it to quantityOf(it.id) },
                     subtotal = subtotal,
                     gst = gst,
-                    total = total
+                    total = total,
+                    serviceMode = serviceMode,
+                    partySize = partySize
                 ) { err ->
                     if (err == null) {
                         showCart = false
@@ -335,9 +367,129 @@ fun MallDetailsScreen(
 }
 
 @Composable
+private fun ServiceModeDialog(onCancel: () -> Unit, onContinue: (String, Int) -> Unit) {
+    var mode by remember { mutableStateOf("pickup") }
+    var peopleCount by remember { mutableIntStateOf(2) }
+    val accent = Color(0xFF2F91FF)
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.96f).widthIn(max = 560.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 4.dp
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("How are you getting your order?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("You can change this later.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ServiceModeCard(Modifier.weight(1f), "Pick up", "Ready in about 15 min", "pickup", mode == "pickup", accent) { mode = "pickup" }
+                            ServiceModeCard(Modifier.weight(1f), "Dine in", "Eat at the restaurant", "dine_in", mode == "dine_in", accent) { mode = "dine_in" }
+                        }
+                        if (mode == "dine_in") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("How many people?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text("Reserve a table for up to 10", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(onClick = { if (peopleCount > 1) peopleCount-- }) {
+                                        Text("−", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    Text(peopleCount.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 24.dp), textAlign = TextAlign.Center)
+                                    IconButton(onClick = { if (peopleCount < 10) peopleCount++ }) {
+                                        Text("+", style = MaterialTheme.typography.titleLarge, color = if (peopleCount < 10) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onCancel) { Text("Back to cart", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            onContinue(mode, if (mode == "dine_in") peopleCount else 0)
+                        },
+                        shape = RoundedCornerShape(50)
+                    ) { Text("Continue", modifier = Modifier.padding(horizontal = 14.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServiceModeCard(
+    modifier: Modifier,
+    title: String,
+    subtitle: String,
+    mode: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val outline = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+    val background = if (selected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
+    Column(
+        modifier = modifier.heightIn(min = 112.dp).clip(RoundedCornerShape(14.dp))
+            .background(background)
+            .border(if (selected) 2.dp else 1.dp, outline, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ServiceModeIcon(mode, if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            if (selected) Surface(shape = CircleShape, color = accent, modifier = Modifier.size(22.dp)) {
+                Box(contentAlignment = Alignment.Center) { Text("✓", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+            }
+        }
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ServiceModeIcon(mode: String, color: Color) {
+    Canvas(Modifier.size(26.dp)) {
+        val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+        if (mode == "pickup") {
+            drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(size.width * .2f, size.height * .35f), size = androidx.compose.ui.geometry.Size(size.width * .6f, size.height * .56f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()), style = stroke)
+            drawArc(color, 180f, 180f, false, topLeft = androidx.compose.ui.geometry.Offset(size.width * .34f, size.height * .08f), size = androidx.compose.ui.geometry.Size(size.width * .32f, size.height * .52f), style = stroke)
+        } else {
+            drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(size.width * .24f, size.height * .08f), size = androidx.compose.ui.geometry.Size(size.width * .52f, size.height * .46f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()), style = stroke)
+            drawLine(color, androidx.compose.ui.geometry.Offset(size.width * .16f, size.height * .62f), androidx.compose.ui.geometry.Offset(size.width * .84f, size.height * .62f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            drawLine(color, androidx.compose.ui.geometry.Offset(size.width * .28f, size.height * .62f), androidx.compose.ui.geometry.Offset(size.width * .22f, size.height * .9f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            drawLine(color, androidx.compose.ui.geometry.Offset(size.width * .72f, size.height * .62f), androidx.compose.ui.geometry.Offset(size.width * .78f, size.height * .9f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
 private fun DetailsHeader(
     name: String,
     address: String,
+    rating: Double,
     saved: Boolean,
     onBack: () -> Unit,
     onToggleSave: () -> Unit
@@ -367,6 +519,11 @@ private fun DetailsHeader(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "Rating : ${String.format(Locale.US, "%.1f", rating)} ★",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
                 IconButton(onClick = onToggleSave) {

@@ -200,14 +200,24 @@ object FacilityBookingRepository {
             onResult("Please log in again.")
             return
         }
-        val batch = db.batch()
-        batch.update(
-            bookings.document(bookingId),
-            mapOf("rating" to rating, "feedback" to feedback.trim(), "rated" to true)
-        )
-        batch.delete(db.collection("activeFacilityBookings").document(user.uid))
-        batch.commit()
-            .addOnSuccessListener { onResult(null) }
+        val bookingRef = bookings.document(bookingId)
+        val activeRef = db.collection("activeFacilityBookings").document(user.uid)
+        db.runTransaction { transaction ->
+            val booking = transaction.get(bookingRef)
+            if (!booking.exists()) throw IllegalStateException("This booking no longer exists.")
+            if (booking.getBoolean("rated") == true) return@runTransaction false
+            val facilityId = booking.getString("facilityId").orEmpty()
+            val collection = if (booking.getString("bookingType") == "hotel_room") "foodMalls" else "facilities"
+            if (facilityId.isNotEmpty()) {
+                transaction.update(db.collection(collection).document(facilityId), mapOf(
+                    "ratingSum" to com.google.firebase.firestore.FieldValue.increment(rating.toLong()),
+                    "ratingCount" to com.google.firebase.firestore.FieldValue.increment(1L)
+                ))
+            }
+            transaction.update(bookingRef, mapOf("rating" to rating, "feedback" to feedback.trim(), "rated" to true))
+            transaction.delete(activeRef)
+            true
+        }.addOnSuccessListener { onResult(null) }
             .addOnFailureListener { onResult(friendly(it)) }
     }
 

@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.dinenest.user.data.OrderRepository
@@ -171,6 +172,8 @@ private fun TrackingContent(
     locationGranted: Boolean,
     onRequestLocation: () -> Unit
 ) {
+    var dismissedRefundKey by remember(order.id) { mutableStateOf("") }
+    var reservationNoticeDismissed by remember(order.id) { mutableStateOf(false) }
     val active = order.status == OrderRepository.REQUESTED ||
             order.status == OrderRepository.ACCEPTED ||
             order.status == OrderRepository.READY
@@ -351,6 +354,31 @@ private fun TrackingContent(
             }
         )
     }
+    if (order.status == OrderRepository.CANCELLED) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Order cancelled") },
+            text = { Text("All items were unavailable. The full amount will be refunded. Sorry for the inconvenience.") },
+            confirmButton = { TextButton(onClick = { OrderRepository.acknowledge(order.id) }) { Text("OK") } }
+        )
+    }
+    val cancelledNames = order.items.filter { it.cancelled }.joinToString(", ") { it.name }
+    if (order.status != OrderRepository.CANCELLED && order.refundedAmount > 0.0 && cancelledNames != dismissedRefundKey) {
+        AlertDialog(
+            onDismissRequest = { dismissedRefundKey = cancelledNames },
+            title = { Text("Item unavailable") },
+            text = { Text("$cancelledNames is not available. The amount has been refunded. Sorry for the inconvenience.") },
+            confirmButton = { TextButton(onClick = { dismissedRefundKey = cancelledNames }) { Text("OK") } }
+        )
+    }
+    if (order.serviceMode == "dine_in" && order.reservationStatus == "confirmed" && !reservationNoticeDismissed) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { reservationNoticeDismissed = true },
+            title = { Text("Reservation confirmed") },
+            text = { Text("Your reservation for ${order.partySize} people is confirmed. Your table is reserved.") },
+            confirmButton = { TextButton(onClick = { reservationNoticeDismissed = true }) { Text("Great") } }
+        )
+    }
 }
 
 // Hotel, payment status, the food items ordered and the bill (like the restaurant's card).
@@ -370,7 +398,11 @@ private fun OrderDetailsCard(order: Order) {
                         maxLines = 1
                     )
                     Text(
-                        if (paid) "Payment done" else "Payment pending",
+                        when (order.paymentStatus) {
+                            "partially_refunded" -> "Partially refunded"
+                            "refunded" -> "Refunded"
+                            else -> if (paid) "Payment done" else "Payment pending"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (paid) PaidGreen else UnpaidRed
                     )
@@ -387,24 +419,58 @@ private fun OrderDetailsCard(order: Order) {
 
             Text("Order details", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(4.dp))
+            if (order.serviceMode == "dine_in") {
+                Text(
+                    when (order.reservationStatus) {
+                        "confirmed" -> "Reservation confirmed for ${order.partySize} people. Your table is reserved."
+                        "cancelled" -> "The dine-in reservation was cancelled."
+                        else -> "Dine in • table requested for ${order.partySize} people. Waiting for restaurant confirmation."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (order.reservationStatus == "confirmed") PaidGreen else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            } else {
+                Text("Pick up at the restaurant", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             order.items.forEach { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        "${item.name} x${item.quantity}",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        money(item.price * item.quantity),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            "${item.name} x${item.quantity}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            textDecoration = if (item.cancelled) TextDecoration.LineThrough else TextDecoration.None,
+                            color = if (item.cancelled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            money(item.price * item.quantity),
+                            style = MaterialTheme.typography.bodyMedium,
+                            textDecoration = if (item.cancelled) TextDecoration.LineThrough else TextDecoration.None,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                    if (item.cancelled) {
+                        Text(
+                            "Cancelled • ${item.cancelReason.ifBlank { "Unavailable" }}. Amount refunded. Sorry for the inconvenience.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+            if (order.refundedAmount > 0.0) {
+                BillRow("Refund", "−${money(order.refundedAmount)}")
+            }
             BillRow("Total", money(order.subtotal))
             BillRow("GST (18%)", money(order.gst))
             BillRow("Final amount", money(order.total), bold = true)
@@ -445,6 +511,7 @@ private fun OrderStatusBox(status: String, progress: Float, createdAt: Long) {
             "Waiting for the restaurant to accept your order  " +
                     "${secondsLeft / 60}:${(secondsLeft % 60).toString().padStart(2, '0')}"
         OrderRepository.READY -> "Your order is ready"
+        OrderRepository.CANCELLED -> "Order cancelled • refund issued"
         else -> "Your order is getting ready"
     }
     val target = when {

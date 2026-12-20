@@ -1,5 +1,8 @@
 package com.dinenest.user.ui.theme
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,8 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,7 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +45,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.dinenest.user.data.ManagerInfo
 import com.dinenest.user.data.OrderRepository
 import com.dinenest.user.model.Order
@@ -107,29 +113,19 @@ fun RestaurantOrdersScreen(info: ManagerInfo) {
         OrderRepository.setStatus(order.id, status) { err -> if (err != null) actionError = err }
     }
 
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text("Orders", fontWeight = FontWeight.Bold) }
-            )
-        }
-    ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                FilterChip(
+    Scaffold(topBar = { RestaurantHeader() }) { padding ->
+        Column(modifier = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
+            // Two equal columns: food orders and room bookings
+            TabRow(selectedTabIndex = if (showingBookings) 1 else 0) {
+                Tab(
                     selected = !showingBookings,
                     onClick = { showingBookings = false },
-                    label = { Text("Orders") },
-                    modifier = Modifier.weight(1f)
+                    text = { Text("Orders") }
                 )
-                FilterChip(
+                Tab(
                     selected = showingBookings,
                     onClick = { showingBookings = true },
-                    label = { Text("Bookings") },
-                    modifier = Modifier.weight(1f)
+                    text = { Text("Bookings") }
                 )
             }
             if (showingBookings) {
@@ -190,6 +186,11 @@ fun RestaurantOrdersScreen(info: ManagerInfo) {
                                         if (err != null) actionError = err
                                     }
                                 },
+                                onCancelItem = { index ->
+                                    OrderRepository.cancelItem(order.id, index) { err ->
+                                        if (err != null) actionError = err
+                                    }
+                                },
                                 onReady = { setStatus(order, OrderRepository.READY) },
                                 onEnd = { setStatus(order, OrderRepository.COMPLETED) },
                                 onDelivered = { setStatus(order, OrderRepository.DELIVERED) }
@@ -219,7 +220,7 @@ private fun EtaText(etaAt: Long, now: Long) {
 
 @Composable
 private fun RequestCard(order: Order, now: Long, onAccept: () -> Unit, onReject: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -238,6 +239,12 @@ private fun RequestCard(order: Order, now: Long, onAccept: () -> Unit, onReject:
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                if (order.serviceMode == "dine_in") "Dine in • table for ${order.partySize}"
+                else "Pick up",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
             )
             Text(
                 "Total ${orderMoney(order.total)} • Paid",
@@ -261,7 +268,7 @@ private fun RequestCard(order: Order, now: Long, onAccept: () -> Unit, onReject:
                         contentColor = Color.White
                     ),
                     modifier = Modifier.weight(1f)
-                ) { Text("Accept") }
+                ) { Text(if (order.serviceMode == "dine_in") "Confirm reservation" else "Accept") }
                 Button(
                     onClick = onReject,
                     colors = ButtonDefaults.buttonColors(
@@ -280,16 +287,19 @@ private fun ProgressCard(
     order: Order,
     now: Long,
     onToggleItem: (Int, Boolean) -> Unit,
+    onCancelItem: (Int) -> Unit,
     onReady: () -> Unit,
     onEnd: () -> Unit,
     onDelivered: () -> Unit
 ) {
-    val total = order.items.size
-    val done = order.items.count { it.done }
+    var cancellingIndex by remember(order.id) { mutableStateOf<Int?>(null) }
+    val activeItems = order.items.filterNot { it.cancelled }
+    val total = activeItems.size
+    val done = activeItems.count { it.done }
     val percent = if (total == 0) 0 else done * 100 / total
     val ready = order.status == OrderRepository.READY
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -331,19 +341,15 @@ private fun ProgressCard(
             )
 
             order.items.forEachIndexed { index, item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !ready) { onToggleItem(index, !item.done) }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(checked = item.done, onCheckedChange = null, enabled = !ready)
-                    Text(
-                        "${item.name}  x${item.quantity}",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!item.cancelled) Checkbox(checked = item.done, onCheckedChange = { onToggleItem(index, it) }, enabled = !ready)
+                    Column(Modifier.weight(1f).clickable(enabled = !ready && !item.cancelled) { onToggleItem(index, !item.done) }.padding(start = 8.dp)) {
+                        Text("${item.name}  x${item.quantity}", style = MaterialTheme.typography.bodyLarge, textDecoration = if (item.cancelled) TextDecoration.LineThrough else TextDecoration.None)
+                        if (item.cancelled) Text("Cancelled • ${orderMoney(item.price * item.quantity * 1.18)} refund", style = MaterialTheme.typography.bodySmall, color = RejectRed)
+                    }
+                    if (order.status == OrderRepository.ACCEPTED && !item.cancelled) {
+                        TextButton(onClick = { cancellingIndex = index }) { Text("Cancel item", color = RejectRed) }
+                    }
                 }
             }
 
@@ -394,6 +400,20 @@ private fun ProgressCard(
                     }
                 }
         }
+    }
+
+    val indexToCancel = cancellingIndex
+    if (indexToCancel != null) {
+        val item = order.items[indexToCancel]
+        AlertDialog(
+            onDismissRequest = { cancellingIndex = null },
+            title = { Text("Cancel ${item.name}?") },
+            text = { Text("${item.name} is not available. The amount will be refunded. Sorry for the inconvenience.") },
+            confirmButton = {
+                TextButton(onClick = { cancellingIndex = null; onCancelItem(indexToCancel) }) { Text("Cancel item") }
+            },
+            dismissButton = { TextButton(onClick = { cancellingIndex = null }) { Text("Keep item") } }
+        )
     }
 }
 

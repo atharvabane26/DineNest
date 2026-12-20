@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.dinenest.user.R
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +38,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.model.Facility
 import com.dinenest.user.model.FoodMall
+
+// Sample restroom pictures shown until the admin or the manager uploads a real one.
+// The same restroom always gets the same sample picture.
+internal fun defaultRestroomImage(seed: String): Int {
+    val images = intArrayOf(R.drawable.restroom_1, R.drawable.restroom_2, R.drawable.restroom_3)
+    return images[Math.floorMod(seed.hashCode(), images.size)]
+}
 
 private val OpenGreen = Color(0xFF16A34A)
 private val ClosedRed = Color(0xFFDC2626)
@@ -49,6 +58,7 @@ private fun StopCardShell(
     photoBase64: String,
     open: Boolean,
     modifier: Modifier = Modifier,
+    fallbackRes: Int? = null,
     lines: @Composable ColumnScope.() -> Unit
 ) {
     val photo = rememberFoodImage(photoBase64)
@@ -94,6 +104,13 @@ private fun StopCardShell(
                 if (photo != null) {
                     Image(
                         bitmap = photo,
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (fallbackRes != null) {
+                    Image(
+                        painter = painterResource(fallbackRes),
                         contentDescription = name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -161,6 +178,27 @@ private fun InfoLine(label: String, value: String, valueColor: Color) {
     )
 }
 
+@Composable
+private fun RatingStars(rating: Double, color: Color) {
+    val filledStars = kotlin.math.round(rating).toInt().coerceIn(0, 5)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = buildString {
+                repeat(filledStars) { append('★') }
+                repeat(5 - filledStars) { append('☆') }
+            },
+            color = color,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            "  ${String.format(java.util.Locale.US, "%.1f", rating)}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
 // A stand-alone rest room or EV station (from the "facilities" collection).
 @Composable
 fun FacilityStopCard(
@@ -181,6 +219,7 @@ fun FacilityStopCard(
         address = item.address,
         photoBase64 = item.photoBase64,
         open = item.available,
+        fallbackRes = if (item.type == "restroom") defaultRestroomImage(item.id.ifBlank { item.name }) else null,
         modifier = modifier
             .graphicsLayer(alpha = if (enabled) 1f else 0.42f)
             .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
@@ -190,6 +229,9 @@ fun FacilityStopCard(
             facilityBasePrice(item),
             priceColor
         )
+        if (item.type == "restroom") {
+            RatingStars(item.shownRating(), priceColor)
+        }
         InfoLine("Available", what, availableColor)
     }
 }
@@ -227,7 +269,12 @@ private fun facilityBasePrice(item: Facility): String {
 
 // A hotel that offers a rest room (and maybe EV charging and rooms), from "foodMalls".
 @Composable
-fun HotelStopCard(mall: FoodMall, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun HotelStopCard(
+    mall: FoodMall,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit = {}
+) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val ratingColor = if (isDark) Color(0xFFFFC83D) else Color(0xFFD08A00)
     val availableColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
@@ -237,11 +284,14 @@ fun HotelStopCard(mall: FoodMall, modifier: Modifier = Modifier, enabled: Boolea
     StopCardShell(
         name = mall.name,
         address = mall.address,
-        photoBase64 = mall.imageBase64,
+        photoBase64 = mall.restroomPhotoBase64,
         open = mall.isOpen && mall.restroomOpen,
-        modifier = modifier.graphicsLayer(alpha = if (enabled) 1f else 0.42f)
+        fallbackRes = defaultRestroomImage(mall.id.ifBlank { mall.name }),
+        modifier = modifier
+            .graphicsLayer(alpha = if (enabled) 1f else 0.42f)
+            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
     ) {
-        InfoLine("Rating", mall.rating.toString(), ratingColor)
+        RatingStars(mall.shownRating(), ratingColor)
         InfoLine("Available", "$availableRooms rooms", availableColor)
     }
 }

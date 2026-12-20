@@ -91,7 +91,7 @@ private fun DietMark(color: Color, label: String) {
 }
 
 @Composable
-fun MallCard(mall: FoodMall, onClick: () -> Unit) {
+fun MallCard(mall: FoodMall, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val ratingColor = if (isDark) Color(0xFFFFC83D) else Color(0xFFD08A00)
     val restRoomColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
@@ -104,7 +104,7 @@ fun MallCard(mall: FoodMall, onClick: () -> Unit) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = cardColor),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(150.dp)
             .clickable { onClick() }

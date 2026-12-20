@@ -21,6 +21,8 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -38,6 +40,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import com.dinenest.user.data.SavedRepository
 import androidx.compose.foundation.layout.size
 import com.dinenest.user.model.Facility
 import com.dinenest.user.data.FacilityBookingRepository
@@ -103,6 +109,8 @@ fun FacilityBookingDetailsScreen(
     var showPayment by remember { mutableStateOf(false) }
     var placingBooking by remember { mutableStateOf(false) }
     var paymentError by remember { mutableStateOf("") }
+    val savedIds = rememberSavedIds()
+    val isSaved = facility.id in savedIds
 
     val extras = remember(facility.id) {
         buildList {
@@ -135,6 +143,26 @@ fun FacilityBookingDetailsScreen(
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
+                },
+                actions = {
+                    IconButton(onClick = {
+                        if (isSaved) {
+                            SavedRepository.unsave(facility.id)
+                        } else {
+                            SavedRepository.save(
+                                facility.id,
+                                if (hotelRoomBooking) "hotel_restroom" else if (facility.type == "ev") "ev" else "restroom",
+                                facility.name,
+                                facility.address
+                            )
+                        }
+                    }) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (isSaved) "Remove from saved" else "Save restroom",
+                            tint = Color(0xFFE53935)
+                        )
+                    }
                 },
             )
         }

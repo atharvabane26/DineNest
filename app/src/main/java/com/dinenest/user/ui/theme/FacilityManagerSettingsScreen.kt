@@ -1,9 +1,5 @@
 package com.dinenest.user.ui.theme
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,25 +32,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.dinenest.user.data.FacilityManagerRepository
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import com.dinenest.user.data.ImageUtils
+import com.google.firebase.firestore.FieldValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.dinenest.user.data.FacilityManagerRepository
 import com.dinenest.user.data.ManagerInfo
 import com.dinenest.user.data.RestaurantRepository
 import com.dinenest.user.data.toRestroomFacility
 import com.dinenest.user.model.Facility
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,8 +126,6 @@ private fun FacilitySettingsContent(
     onHotelRestroomsChange: (Boolean) -> Unit,
     onError: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val capacities = remember(facilityId) {
         mutableStateListOf<Int>().apply {
             addAll(
@@ -168,7 +167,6 @@ private fun FacilitySettingsContent(
     var dorm6Price by remember(facilityId) { mutableStateOf(priceText(facility.dormitoryPrice6Hours)) }
     var dorm12Price by remember(facilityId) { mutableStateOf(priceText(facility.dormitoryPrice12Hours)) }
     var saving by remember { mutableStateOf(false) }
-    var photoBusy by remember { mutableStateOf(false) }
     var inventorySaving by remember { mutableStateOf(false) }
     var totalRoomsText by remember(facilityId, facility.totalRooms) {
         mutableStateOf(facility.totalRooms.toString())
@@ -212,30 +210,6 @@ private fun FacilitySettingsContent(
             else -> nonAcPrice8 = value
         }
     }
-
-    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            photoBusy = true
-            scope.launch {
-                val encoded = withContext(Dispatchers.IO) { ImageUtils.encodeFromUri(context, uri) }
-                if (encoded == null) {
-                    photoBusy = false
-                    report("Could not read that photo. Try another one.")
-                } else {
-                    val onSaved: (String?) -> Unit = {
-                        photoBusy = false
-                        report(it, "Photo updated.")
-                    }
-                    if (hotelMode) RestaurantRepository.updateHotel(
-                        facilityId, mapOf("restroomPhotoBase64" to encoded), onSaved
-                    ) else FacilityManagerRepository.updateFacility(
-                        facilityId, mapOf("photoBase64" to encoded), onSaved
-                    )
-                }
-            }
-        }
-    }
-    val preview = remember(facility.photoBase64) { ImageUtils.decode(facility.photoBase64) }
 
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
@@ -373,28 +347,6 @@ private fun FacilitySettingsContent(
             }
         }
 
-        FacilitySectionTitle("Restroom photo")
-        if (preview != null) {
-            Image(
-                bitmap = preview,
-                contentDescription = "Restroom photo",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp))
-            )
-            Spacer(Modifier.height(8.dp))
-        } else {
-            Text("Add one photo for the restroom card.", style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(8.dp))
-        }
-        OutlinedButton(
-            onClick = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            enabled = !photoBusy,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (photoBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text(if (preview == null) "Choose photo" else "Change photo")
-        }
-
         if (outerError.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text(
@@ -403,6 +355,13 @@ private fun FacilitySettingsContent(
                 else MaterialTheme.colorScheme.onSurface
             )
         }
+        FacilitySectionTitle("Restroom photo")
+        RestroomPhotoSection(
+            facilityId = facilityId,
+            photoBase64 = facility.photoBase64,
+            hotelMode = hotelMode,
+            onResult = { err, ok -> report(err, ok) }
+        )
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = {
@@ -481,7 +440,6 @@ private fun FacilitySettingsContent(
                         remove("dormitoryEnabled")
                         remove("dormitoryPrice6Hours")
                         remove("dormitoryPrice12Hours")
-                        this["restroomPhotoBase64"] = facility.photoBase64
                         this["roomPrice"] = remove("price") ?: facility.price
                         this["roomPriceUnit"] = remove("priceUnit") ?: "per hour"
                         this["roomDetails"] = remove("details") ?: facility.details
@@ -536,3 +494,75 @@ private fun FacilityPriceField(label: String, value: String, onChange: (String) 
 
 private fun priceText(value: Double): String =
     if (value == 0.0) "" else if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+
+// Lets the manager add, change or remove the restroom photo. Until one is added,
+// customers see a sample restroom picture.
+@Composable
+private fun RestroomPhotoSection(
+    facilityId: String,
+    photoBase64: String,
+    hotelMode: Boolean,
+    onResult: (String?, String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val field = if (hotelMode) "restroomPhotoBase64" else "photoBase64"
+
+    fun save(value: Any, okText: String) {
+        val done: (String?) -> Unit = { err ->
+            busy = false
+            onResult(err, okText)
+        }
+        if (hotelMode) RestaurantRepository.updateHotel(facilityId, mapOf(field to value), done)
+        else FacilityManagerRepository.updateFacility(facilityId, mapOf(field to value), done)
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) { ImageUtils.encodeFromUri(context, uri) }
+                if (encoded == null) {
+                    busy = false
+                    onResult("Could not read that photo. Try another one.", "")
+                } else save(encoded, "Restroom photo updated.")
+            }
+        }
+    }
+
+    val preview = remember(photoBase64) { ImageUtils.decode(photoBase64) }
+    if (preview != null) {
+        Image(
+            bitmap = preview,
+            contentDescription = "Restroom photo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp))
+        )
+    } else {
+        Text(
+            "No photo yet. Customers see a sample restroom picture.",
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            enabled = !busy,
+            modifier = Modifier.weight(1f)
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Text(if (preview != null) "Change photo" else "Choose photo")
+        }
+        if (preview != null) {
+            OutlinedButton(
+                onClick = {
+                    busy = true
+                    save(if (hotelMode) FieldValue.delete() else "", "Photo removed.")
+                },
+                enabled = !busy
+            ) { Text("Remove") }
+        }
+    }
+}

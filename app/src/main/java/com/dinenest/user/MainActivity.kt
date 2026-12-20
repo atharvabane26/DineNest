@@ -27,9 +27,11 @@ import com.dinenest.user.data.ManagerInfo
 import com.dinenest.user.data.RoleRepository
 import com.dinenest.user.data.ThemePrefs
 import com.dinenest.user.model.FoodMall
+import com.dinenest.user.model.FoodCourt
 import com.dinenest.user.ui.theme.DineNestTheme
 import com.dinenest.user.ui.theme.LoginScreen
 import com.dinenest.user.ui.theme.MainScreen
+import com.dinenest.user.ui.theme.FoodCourtDetailsScreen
 import com.dinenest.user.ui.theme.MallDetailsScreen
 import com.dinenest.user.ui.theme.RegisterScreen
 import com.dinenest.user.ui.theme.RestaurantHomeScreen
@@ -91,6 +93,11 @@ class MainActivity : ComponentActivity() {
 
                     var stage by remember { mutableStateOf(initialStage()) }
                     var selectedMall by remember { mutableStateOf<FoodMall?>(null) }
+                    var selectedCourt by remember { mutableStateOf<FoodCourt?>(null) }
+                    var returnToCourt by remember { mutableStateOf<FoodCourt?>(null) }
+                    // Home shows Restaurants (false) or Food courts (true); kept here so it is not
+                    // reset when a food court is opened and the customer comes back
+                    var homeShowsFoodCourts by remember { mutableStateOf(false) }
                     var pendingHotelRoom by remember { mutableStateOf<FoodMall?>(null) }
 
                     // Which tab the main screen opens on: 0 = Home, 1 = Orders
@@ -105,6 +112,9 @@ class MainActivity : ComponentActivity() {
                         val listener = FirebaseAuth.AuthStateListener {
                             if (it.currentUser == null) {
                                 selectedMall = null
+                                selectedCourt = null
+                                returnToCourt = null
+                                homeShowsFoodCourts = false
                                 pendingHotelRoom = null
                                 startTab = 0
                                 manager = null
@@ -167,6 +177,7 @@ class MainActivity : ComponentActivity() {
                         AuthStage.HOME -> {
                             val info = manager
                             val mall = selectedMall
+                            val court = selectedCourt
                             when {
                                 !roleReady -> LoadingScreen()
 
@@ -182,13 +193,18 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
-                                mall == null -> MainScreen(
+                                mall == null && court == null -> MainScreen(
                                     onMallClick = { selectedMall = it },
+                                    onFoodCourtClick = { selectedCourt = it },
+                                    showingFoodCourts = homeShowsFoodCourts,
+                                    onShowingFoodCourtsChange = { homeShowsFoodCourts = it },
                                     hotelToBook = pendingHotelRoom,
                                     onHotelBookingOpened = { pendingHotelRoom = null },
                                     onLogout = {
                                         FirebaseAuth.getInstance().signOut()
                                         selectedMall = null
+                                        selectedCourt = null
+                                        returnToCourt = null
                                         startTab = 0
                                         stage = AuthStage.LOGIN
                                     },
@@ -200,24 +216,43 @@ class MainActivity : ComponentActivity() {
                                     initialTab = startTab
                                 )
 
-                                else -> {
+                                mall == null && court != null -> FoodCourtDetailsScreen(
+                                    court = court,
+                                    onBack = { selectedCourt = null; startTab = 0 },
+                                    onRestaurantClick = { restaurant ->
+                                        returnToCourt = court
+                                        selectedCourt = null
+                                        selectedMall = restaurant
+                                    }
+                                )
+
+                                mall != null -> {
+                                    val currentMall = mall
                                     BackHandler {
                                         selectedMall = null
+                                        selectedCourt = returnToCourt
+                                        returnToCourt = null
                                         startTab = 0
                                     }
                                     MallDetailsScreen(
-                                        mall = mall,
+                                        mall = currentMall,
                                         onBack = {
                                             selectedMall = null
+                                            selectedCourt = returnToCourt
+                                            returnToCourt = null
                                             startTab = 0
                                         },
                                         onPaid = {
                                             selectedMall = null
+                                            selectedCourt = null
+                                            returnToCourt = null
                                             startTab = 1
                                         },
                                         onBookRoom = {
-                                            pendingHotelRoom = mall
+                                            pendingHotelRoom = currentMall
                                             selectedMall = null
+                                            selectedCourt = null
+                                            returnToCourt = null
                                             startTab = 2
                                         }
                                     )

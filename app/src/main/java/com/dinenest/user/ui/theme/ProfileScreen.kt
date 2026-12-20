@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.data.AuthRepository
 import com.dinenest.user.model.UserProfile
+import com.dinenest.user.model.FoodMall
+import com.dinenest.user.model.Facility
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -51,7 +53,9 @@ private enum class ProfilePage { MENU, DETAILS, SAVED, SETTINGS }
 fun ProfileScreen(
     darkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onSavedMallClick: (FoodMall) -> Unit = {},
+    onSavedFacilityClick: (Facility, Boolean) -> Unit = { _, _ -> }
 ) {
     val user = FirebaseAuth.getInstance().currentUser
     var profile by remember { mutableStateOf(UserProfile()) }
@@ -89,7 +93,11 @@ fun ProfileScreen(
             profile = profile,
             onBack = { page = ProfilePage.MENU }
         )
-        ProfilePage.SAVED -> SavedScreen(onBack = { page = ProfilePage.MENU })
+        ProfilePage.SAVED -> SavedScreen(
+            onBack = { page = ProfilePage.MENU },
+            onMallClick = onSavedMallClick,
+            onFacilityClick = onSavedFacilityClick
+        )
         ProfilePage.SETTINGS -> SettingsScreen(onBack = { page = ProfilePage.MENU })
     }
 }

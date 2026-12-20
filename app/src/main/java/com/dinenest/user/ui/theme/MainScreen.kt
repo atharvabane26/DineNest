@@ -26,13 +26,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.dinenest.user.data.hasLocationPermission
 import com.dinenest.user.model.FoodMall
+import com.dinenest.user.model.FoodCourt
+import com.dinenest.user.model.Facility
 
 // initialTab: 0 = Home, 1 = Orders, 2 = Rest & EV, 3 = Profile
 @Composable
 fun MainScreen(
     onMallClick: (FoodMall) -> Unit,
+    onFoodCourtClick: (FoodCourt) -> Unit,
+    showingFoodCourts: Boolean,
+    onShowingFoodCourtsChange: (Boolean) -> Unit,
     hotelToBook: FoodMall?,
     onHotelBookingOpened: () -> Unit,
+    onSavedMallClick: (FoodMall) -> Unit = onMallClick,
     onLogout: () -> Unit,
     darkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit,
@@ -41,6 +47,8 @@ fun MainScreen(
     val context = LocalContext.current
     var tab by remember { mutableIntStateOf(initialTab) }
     var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
+    var savedFacilityToBook by remember { mutableStateOf<Facility?>(null) }
+    var savedHotelFacilityToBook by remember { mutableStateOf(false) }
 
     val permissions = arrayOf(
         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -79,7 +87,12 @@ fun MainScreen(
     ) { padding ->
         Box(modifier = Modifier.padding(bottom = padding.calculateBottomPadding())) {
             when (tab) {
-                0 -> HomeScreen(onMallClick = onMallClick)
+                0 -> HomeScreen(
+                    onMallClick = onMallClick,
+                    onFoodCourtClick = onFoodCourtClick,
+                    showingFoodCourts = showingFoodCourts,
+                    onShowingFoodCourtsChange = onShowingFoodCourtsChange
+                )
                 1 -> OrdersScreen(
                     locationGranted = locationGranted,
                     onRequestLocation = { permissionLauncher.launch(permissions) }
@@ -88,12 +101,21 @@ fun MainScreen(
                     locationGranted = locationGranted,
                     onRequestLocation = { permissionLauncher.launch(permissions) },
                     hotelToBook = hotelToBook,
-                    onHotelBookingOpened = onHotelBookingOpened
+                    onHotelBookingOpened = onHotelBookingOpened,
+                    facilityToBook = savedFacilityToBook,
+                    hotelFacilityToBook = savedHotelFacilityToBook,
+                    onFacilityBookingOpened = { savedFacilityToBook = null }
                 )
                 else -> ProfileScreen(
                     darkMode = darkMode,
                     onDarkModeChange = onDarkModeChange,
-                    onLogout = onLogout
+                    onLogout = onLogout,
+                    onSavedMallClick = onSavedMallClick,
+                    onSavedFacilityClick = { facility, isHotel ->
+                        savedFacilityToBook = facility
+                        savedHotelFacilityToBook = isHotel
+                        tab = 2
+                    }
                 )
             }
         }

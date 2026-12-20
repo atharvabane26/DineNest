@@ -14,6 +14,9 @@ data class Facility(
     val available: Boolean = true,
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
+    val rating: Double = 0.0,
+    val ratingSum: Double = 0.0,
+    val ratingCount: Int = 0,
     val totalRooms: Int = 0,
     val roomsAvailable: Int = -1,
     val acRoomEnabled: Boolean = true,
@@ -39,4 +42,7 @@ data class Facility(
     val dormitoryPrice6Hours: Double = 0.0,
     val dormitoryPrice12Hours: Double = 0.0,
     val photoBase64: String = ""
-)
+) {
+    fun shownRating(): Double = if (ratingCount <= 0) rating
+    else Math.round(ratingSum / ratingCount * 10) / 10.0
+}

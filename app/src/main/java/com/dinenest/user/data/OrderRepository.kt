@@ -22,6 +22,7 @@ object OrderRepository {
     const val DELIVERED = "delivered"
     const val COMPLETED = "completed"
     const val REJECTED = "rejected"
+    const val CANCELLED = "cancelled"
 
     private val orders get() = FirebaseFirestore.getInstance().collection("orders")
 
@@ -49,6 +50,8 @@ object OrderRepository {
         subtotal: Double,
         gst: Double,
         total: Double,
+        serviceMode: String = "pickup",
+        partySize: Int = 0,
         onResult: (String?) -> Unit
     ) {
         val user = FirebaseAuth.getInstance().currentUser
@@ -81,17 +84,23 @@ object OrderRepository {
                     "hotelName" to mall.name,
                     "hotelLat" to mall.latitude,
                     "hotelLng" to mall.longitude,
+                    "serviceMode" to serviceMode,
+                    "partySize" to partySize,
+                    "reservationStatus" to if (serviceMode == "dine_in") "requested" else "",
                     "items" to lines.map { (item, quantity) ->
                         hashMapOf<String, Any>(
                             "name" to item.name,
                             "price" to item.price,
                             "quantity" to quantity,
-                            "done" to false
+                            "done" to false,
+                            "cancelled" to false,
+                            "cancelReason" to ""
                         )
                     },
                     "subtotal" to subtotal,
                     "gst" to gst,
                     "total" to total,
+                    "refundedAmount" to 0.0,
                     "paymentStatus" to "paid",
                     "status" to REQUESTED,
                     "createdAt" to now,
@@ -132,8 +141,18 @@ object OrderRepository {
         }
 
     fun setStatus(orderId: String, status: String, onResult: (String?) -> Unit = {}) {
-        orders.document(orderId).update("status", status)
-            .addOnSuccessListener { onResult(null) }
+        val ref = orders.document(orderId)
+        FirebaseFirestore.getInstance().runTransaction { transaction ->
+            val snapshot = transaction.get(ref)
+            if (!snapshot.exists()) throw IllegalStateException("Order not found.")
+            val fields = mutableMapOf<String, Any>("status" to status)
+            if (snapshot.getString("serviceMode") == "dine_in") {
+                if (status == ACCEPTED) fields["reservationStatus"] = "confirmed"
+                if (status == REJECTED || status == CANCELLED) fields["reservationStatus"] = "cancelled"
+            }
+            transaction.update(ref, fields)
+            null
+        }.addOnSuccessListener { onResult(null) }
             .addOnFailureListener { onResult(friendly(it)) }
     }
 
@@ -144,11 +163,56 @@ object OrderRepository {
                 "name" to it.name,
                 "price" to it.price,
                 "quantity" to it.quantity,
-                "done" to it.done
+                "done" to it.done,
+                "cancelled" to it.cancelled,
+                "cancelReason" to it.cancelReason
             )
         }
         orders.document(orderId).update("items", data)
             .addOnSuccessListener { onResult(null) }
+            .addOnFailureListener { onResult(friendly(it)) }
+    }
+
+    fun cancelItem(orderId: String, itemIndex: Int, onResult: (String?) -> Unit = {}) {
+        val ref = orders.document(orderId)
+        FirebaseFirestore.getInstance().runTransaction { transaction ->
+            val snapshot = transaction.get(ref)
+            val order = snapshot.toObject(Order::class.java)
+                ?: throw IllegalStateException("Order not found.")
+            if (order.status != ACCEPTED) throw IllegalStateException(
+                "Items can only be cancelled after the order is accepted and before preparation is completed."
+            )
+            if (itemIndex !in order.items.indices) throw IllegalStateException("This item is no longer on the order.")
+            val item = order.items[itemIndex]
+            if (item.cancelled) throw IllegalStateException("This item has already been cancelled.")
+            val items = order.items.toMutableList().also {
+                it[itemIndex] = item.copy(cancelled = true, cancelReason = "Unavailable", done = false)
+            }
+            val subtotal = items.filterNot { it.cancelled }.sumOf { it.price * it.quantity }
+            val gst = Math.round(subtotal * 0.18 * 100) / 100.0
+            val total = Math.round((subtotal + gst) * 100) / 100.0
+            val refund = Math.round((order.total - total).coerceAtLeast(0.0) * 100) / 100.0
+            val refundedAmount = Math.round((order.refundedAmount + refund) * 100) / 100.0
+            val paymentStatus = when {
+                total <= 0.0 -> "refunded"
+                refundedAmount > 0.0 -> "partially_refunded"
+                else -> order.paymentStatus
+            }
+            transaction.update(ref, mapOf(
+                "items" to items.map { mapOf(
+                    "name" to it.name, "price" to it.price, "quantity" to it.quantity,
+                    "done" to it.done, "cancelled" to it.cancelled, "cancelReason" to it.cancelReason
+                ) },
+                "subtotal" to subtotal,
+                "gst" to gst,
+                "total" to total,
+                "refundedAmount" to refundedAmount,
+                "paymentStatus" to paymentStatus,
+                "status" to if (items.all { it.cancelled }) CANCELLED else order.status,
+                "reservationStatus" to if (items.all { it.cancelled } && order.serviceMode == "dine_in") "cancelled" else order.reservationStatus
+            ))
+            null
+        }.addOnSuccessListener { onResult(null) }
             .addOnFailureListener { onResult(friendly(it)) }
     }
 

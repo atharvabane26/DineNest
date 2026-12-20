@@ -94,7 +94,7 @@ fun AppTopBar(
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Search food malls") },
+                placeholder = { Text("Search food courts or city") },
                 leadingIcon = {
                     Icon(Icons.Outlined.Search, contentDescription = null)
                 },

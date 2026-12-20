@@ -1,5 +1,7 @@
 package com.dinenest.user.ui.theme
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.material3.Scaffold
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -68,7 +71,8 @@ private val RECEIVED_STATUSES = setOf(
     OrderRepository.ACCEPTED,
     OrderRepository.READY,
     OrderRepository.DELIVERED,
-    OrderRepository.COMPLETED
+    OrderRepository.COMPLETED,
+    OrderRepository.CANCELLED
 )
 
 private fun payMoney(d: Double): String =
@@ -86,7 +90,8 @@ private data class HotelPayment(
     val email: String,
     val createdAt: Long,
     val total: Double,
-    val details: String
+    val details: String,
+    val refundedAmount: Double = 0.0
 )
 
 // Payment history for the restaurant manager (like the Google Pay history).
@@ -135,7 +140,7 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
     val receivedOrders = orders.filter { it.status in RECEIVED_STATUSES }
     val receivedBookings = roomBookings.filter { it.paymentStatus.equals("paid", ignoreCase = true) }
     val received = receivedOrders.map {
-        HotelPayment(it.id, payerName(it), it.userEmail, it.createdAt, it.total, "Food order")
+        HotelPayment(it.id, payerName(it), it.userEmail, it.createdAt, it.total, "Food order", it.refundedAmount)
     } + receivedBookings.map {
         HotelPayment(
             it.id,
@@ -143,7 +148,8 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
             it.userEmail,
             it.createdAt,
             it.total,
-            it.roomDetails.ifBlank { "Restroom room booking" }
+            it.roomDetails.ifBlank { "Restroom room booking" },
+            0.0
         )
     }
 
@@ -183,40 +189,48 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val green = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Scaffold(topBar = { RestaurantHeader() }) { padding ->
+    Column(modifier = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
+        // Totals at the top: the chosen month, and everything received so far
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
         ) {
-            // Month and year at the top left
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PickerButton(MONTH_NAMES[month - 1].take(3), MONTH_NAMES) { month = it + 1 }
-                PickerButton(year.toString(), years.map { it.toString() }) { year = years[it] }
-            }
-
-            // Total received on the right
-            Column(horizontalAlignment = Alignment.End) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Total received",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PickerButton(MONTH_NAMES[month - 1].take(3), MONTH_NAMES) { month = it + 1 }
+                    PickerButton(year.toString(), years.map { it.toString() }) { year = years[it] }
+                }
                 Text(
-                    "Total received",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    payMoney(total),
-                    style = MaterialTheme.typography.titleLarge,
+                    if (loading) "…" else payMoney(total),
+                    style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                     color = green
                 )
                 Text(
-                    "${inPeriod.size} payment(s)",
+                    if (loading) "Loading payments" else "${inPeriod.size} payment(s) this month",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                Row {
+                    Text(
+                        "All time (${received.size} payments)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (loading) "…" else payMoney(received.sumOf { it.total }),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
@@ -277,6 +291,7 @@ fun RestaurantPaymentScreen(info: ManagerInfo) {
             }
         }
     }
+    }
 }
 
 @Composable
@@ -311,10 +326,15 @@ private fun PaymentRow(payment: HotelPayment, green: Color) {
     val date = "${time.dayOfMonth} " + time.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
     val name = payment.payer
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -336,6 +356,9 @@ private fun PaymentRow(payment: HotelPayment, green: Color) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
+            if (payment.refundedAmount > 0.0) {
+                Text("Refund issued: −${payMoney(payment.refundedAmount)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
         }
         Text(
             "+" + payMoney(payment.total),
@@ -343,6 +366,6 @@ private fun PaymentRow(payment: HotelPayment, green: Color) {
             fontWeight = FontWeight.Bold,
             color = green
         )
+      }
     }
-    HorizontalDivider(modifier = Modifier.padding(start = 72.dp))
 }

@@ -7,7 +7,9 @@ data class OrderItem(
     val name: String = "",
     val price: Double = 0.0,
     val quantity: Int = 0,
-    val done: Boolean = false
+    val done: Boolean = false,
+    val cancelled: Boolean = false,
+    val cancelReason: String = ""
 )
 
 // orders/{orderId}. status: requested, accepted, ready, delivered, completed or rejected.
@@ -23,12 +25,16 @@ data class Order(
     val hotelName: String = "",
     val hotelLat: Double = 0.0,
     val hotelLng: Double = 0.0,
+    val serviceMode: String = "pickup",
+    val partySize: Int = 0,
+    val reservationStatus: String = "",
     val userLat: Double = 0.0,
     val userLng: Double = 0.0,
     val items: List<OrderItem> = emptyList(),
     val subtotal: Double = 0.0,
     val gst: Double = 0.0,
     val total: Double = 0.0,
+    val refundedAmount: Double = 0.0,
     val paymentStatus: String = "",
     val status: String = "requested",
     val createdAt: Long = 0L,

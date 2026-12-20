@@ -1,6 +1,8 @@
 package com.dinenest.user.ui.theme
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
@@ -39,7 +41,8 @@ fun FacilityManagerHomeScreen(info: ManagerInfo, onLogout: () -> Unit) {
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.padding(bottom = padding.calculateBottomPadding())) {
+        val bottom = PaddingValues(bottom = padding.calculateBottomPadding())
+        Box(modifier = Modifier.padding(bottom).consumeWindowInsets(bottom)) {
             when (tab) {
                 0 -> FacilityBookingsScreen(info)
                 1 -> FacilityPaymentsScreen(info)

@@ -71,7 +71,7 @@ fun FacilityBookingsScreen(info: ManagerInfo, embedded: Boolean = false, modifie
     }
 
     Scaffold(topBar = {
-        if (!embedded) CenterAlignedTopAppBar(title = { Text("Bookings", fontWeight = FontWeight.Bold) })
+        if (!embedded) FacilityHeader()
     }) { padding ->
         Box(modifier = modifier.padding(padding).fillMaxSize()) {
             when {

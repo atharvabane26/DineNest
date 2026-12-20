@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -28,43 +27,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dinenest.user.data.SavedRepository
+import com.dinenest.user.data.toRestroomFacility
+import com.dinenest.user.model.Facility
+import com.dinenest.user.model.FoodMall
 import com.dinenest.user.model.SavedItem
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material3.Icon
+import com.google.firebase.firestore.FirebaseFirestore
 
 @Composable
 fun rememberSavedIds(): Set<String> {
     var ids by remember { mutableStateOf<Set<String>>(emptySet()) }
     DisposableEffect(Unit) {
-        val registration = SavedRepository.listen { list ->
-            ids = list.map { it.id }.toSet()
-        }
+        val registration = SavedRepository.listen { list -> ids = list.map { it.id }.toSet() }
         onDispose { registration?.remove() }
     }
     return ids
 }
 
-@Composable
-fun SaveButton(saved: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
-        Icon(
-            imageVector = if (saved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(if (saved) "Saved" else "Save")
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SavedScreen(onBack: () -> Unit) {
+fun SavedScreen(
+    onBack: () -> Unit,
+    onMallClick: (FoodMall) -> Unit,
+    onFacilityClick: (Facility, Boolean) -> Unit
+) {
     var saved by remember { mutableStateOf<List<SavedItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
@@ -89,15 +74,17 @@ fun SavedScreen(onBack: () -> Unit) {
             when {
                 loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 saved.isEmpty() -> Text(
-                    "Nothing saved yet.\nTap Save on a food mall, rest room or EV station.",
+                    "Nothing saved yet.\nTap the heart on a restaurant or restroom.",
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     textAlign = TextAlign.Center
                 )
                 else -> LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(saved) { item -> SavedCard(item) }
+                    items(saved, key = { "saved_${it.id}" }) { item ->
+                        SavedCard(item, onMallClick, onFacilityClick)
+                    }
                 }
             }
         }
@@ -105,21 +92,63 @@ fun SavedScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun SavedCard(item: SavedItem) {
-    val label = when (item.type) {
-        "mall" -> "Food mall"
-        "restroom" -> "Rest room"
-        "ev" -> "EV charging"
-        else -> "Saved"
-    }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
-            Text(item.name, style = MaterialTheme.typography.titleMedium)
-            Text(item.address, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { SavedRepository.unsave(item.id) }) {
-                Text("Remove")
+private fun SavedCard(
+    item: SavedItem,
+    onMallClick: (FoodMall) -> Unit,
+    onFacilityClick: (Facility, Boolean) -> Unit
+) {
+    var mall by remember(item.id, item.type) { mutableStateOf<FoodMall?>(null) }
+    var facility by remember(item.id, item.type) { mutableStateOf<Facility?>(null) }
+    var loading by remember(item.id, item.type) { mutableStateOf(true) }
+
+    DisposableEffect(item.id, item.type) {
+        val db = FirebaseFirestore.getInstance()
+        val isHotelRestroom = item.type == "hotel_restroom"
+        val collection = if (item.type == "mall" || isHotelRestroom) "foodMalls" else "facilities"
+        val registration = db.collection(collection).document(item.id)
+            .addSnapshotListener { snapshot, _ ->
+                loading = false
+                if (isHotelRestroom || item.type == "mall") {
+                    mall = snapshot?.toObject(FoodMall::class.java)
+                } else {
+                    facility = snapshot?.toObject(Facility::class.java)
+                }
             }
+        onDispose { registration.remove() }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        when {
+            mall != null && item.type == "hotel_restroom" -> HotelStopCard(
+                mall = mall!!,
+                modifier = Modifier.padding(horizontal = 16.dp),
+                onClick = { onFacilityClick(mall!!.toRestroomFacility(), true) }
+            )
+            mall != null -> MallCard(
+                mall = mall!!,
+                onClick = { onMallClick(mall!!) },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            facility != null -> FacilityStopCard(
+                item = facility!!,
+                modifier = Modifier.padding(horizontal = 16.dp),
+                onClick = { onFacilityClick(facility!!, false) }
+            )
+            loading -> CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(16.dp)
+            )
+            else -> Text(
+                "${item.name} is no longer available",
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+        TextButton(
+            onClick = { SavedRepository.unsave(item.id) },
+            modifier = Modifier.align(Alignment.End).padding(end = 16.dp)
+        ) { Text("Remove from saved") }
     }
 }

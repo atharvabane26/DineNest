@@ -85,7 +85,10 @@ fun FacilitiesScreen(
     locationGranted: Boolean,
     onRequestLocation: () -> Unit,
     hotelToBook: FoodMall? = null,
-    onHotelBookingOpened: () -> Unit = {}
+    onHotelBookingOpened: () -> Unit = {},
+    facilityToBook: Facility? = null,
+    hotelFacilityToBook: Boolean = false,
+    onFacilityBookingOpened: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
 
@@ -172,6 +175,20 @@ fun FacilitiesScreen(
             selectedHotelRoomBooking = true
             filter = FacilityFilter.HOTEL
             onHotelBookingOpened()
+        }
+    }
+
+    LaunchedEffect(facilityToBook?.id, hotelFacilityToBook) {
+        facilityToBook?.let { facility ->
+            val currentBooking = activeBooking
+            if (currentBooking != null) {
+                trackedBookingId = currentBooking.id
+                showTracking = true
+            } else {
+                selectedFacility = facility
+                selectedHotelRoomBooking = hotelFacilityToBook
+            }
+            onFacilityBookingOpened()
         }
     }
 
@@ -286,7 +303,7 @@ fun FacilitiesScreen(
                     Text(
                         "Restroom and EV",
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = Color.Gray,
                         textAlign = TextAlign.Center
                     )
                 },
@@ -440,7 +457,16 @@ fun FacilitiesScreen(
                                 HotelStopCard(
                                     mall = hotel,
                                     modifier = Modifier.padding(horizontal = 16.dp),
-                                    enabled = activeBooking == null
+                                    enabled = activeBooking == null || activeBooking.facilityId == hotel.id,
+                                    onClick = {
+                                        if (activeBooking != null) {
+                                            trackedBookingId = activeBooking.id
+                                            showTracking = true
+                                        } else {
+                                            selectedHotelRoomBooking = true
+                                            selectedFacility = hotel.toRestroomFacility()
+                                        }
+                                    }
                                 )
                             }
                         }

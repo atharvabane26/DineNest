@@ -43,7 +43,9 @@ data class FoodMall(
     val restroomPhotoBase64: String = "",
     val servesVeg: Boolean = false,
     val servesNonVeg: Boolean = false,
-    val imageBase64: String = ""
+    val imageBase64: String = "",
+    val foodCourtId: String = "",
+    val foodCourtName: String = ""
 ) {
     // The rating customers see: the average of their ratings once there are some,
     // otherwise the starting rating the admin entered.
