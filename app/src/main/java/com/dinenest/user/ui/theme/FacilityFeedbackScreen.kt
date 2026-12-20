@@ -28,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -63,6 +65,20 @@ fun FacilityFeedbackScreen(info: ManagerInfo, onBack: () -> Unit) {
 
     val ratings = bookings.filter { it.rated && it.rating in 1..5 }.sortedByDescending { it.createdAt }
     val average = if (ratings.isEmpty()) 0.0 else ratings.sumOf { it.rating }.toDouble() / ratings.size
+    // Save the manager's real totals to the facility so the user side shows the same rating.
+    LaunchedEffect(loading, ratings.size, ratings.sumOf { it.rating }) {
+        if (!loading && error.isEmpty() && info.managedId().isNotEmpty()) {
+            FirebaseFirestore.getInstance().collection("facilities").document(info.managedId())
+                .update(
+                    mapOf(
+                        "ratingSum" to ratings.sumOf { it.rating }.toDouble(),
+                        "ratingCount" to ratings.size
+                    )
+                )
+                .addOnSuccessListener { android.util.Log.d("RatingSync", "facility saved ${ratings.size} ratings") }
+                .addOnFailureListener { android.util.Log.e("RatingSync", "facility failed: ${it.message}") }
+        }
+    }
 
     Scaffold(topBar = {
         TopAppBar(

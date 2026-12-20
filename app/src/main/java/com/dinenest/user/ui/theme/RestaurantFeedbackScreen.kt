@@ -29,6 +29,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +120,20 @@ fun RestaurantFeedbackScreen(info: ManagerInfo, onBack: () -> Unit) {
     val average = if (ratings.isEmpty()) 0.0
     else ratings.sumOf { it.rating }.toDouble() / ratings.size
     val loading = ordersLoading || bookingsLoading
+    // Save the manager's real totals to the hotel so the user side shows the same rating.
+    LaunchedEffect(loading, ratings.size, ratings.sumOf { it.rating }) {
+        if (!loading && orderError.isEmpty() && bookingError.isEmpty() && info.hotelId.isNotEmpty()) {
+            FirebaseFirestore.getInstance().collection("foodMalls").document(info.hotelId)
+                .update(
+                    mapOf(
+                        "ratingSum" to ratings.sumOf { it.rating }.toDouble(),
+                        "ratingCount" to ratings.size
+                    )
+                )
+                .addOnSuccessListener { android.util.Log.d("RatingSync", "saved ${ratings.size} ratings") }
+                .addOnFailureListener { android.util.Log.e("RatingSync", "failed: ${it.message}") }
+        }
+    }
 
     Scaffold(
         topBar = {
