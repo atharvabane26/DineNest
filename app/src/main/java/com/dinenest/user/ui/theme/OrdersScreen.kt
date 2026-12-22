@@ -1,5 +1,7 @@
 package com.dinenest.user.ui.theme
 
+import android.content.Context
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -127,9 +130,14 @@ private fun remainingRoute(route: List<LatLng>, user: LatLng?): List<LatLng> {
 @Composable
 fun OrdersScreen(locationGranted: Boolean, onRequestLocation: () -> Unit) {
     val uid = remember { FirebaseAuth.getInstance().currentUser?.uid }
+    val context = LocalContext.current
+    val noticePrefs = remember(context) {
+        context.getSharedPreferences("order_notice_dismissals", Context.MODE_PRIVATE)
+    }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var dismissedCancelledRevision by remember(uid) { mutableIntStateOf(0) }
 
     DisposableEffect(uid) {
         val registration = if (uid != null) {
@@ -150,7 +158,12 @@ fun OrdersScreen(locationGranted: Boolean, onRequestLocation: () -> Unit) {
     }
 
     // The newest order that has not been rated yet
-    val order = orders.filter { !it.rated }.maxByOrNull { it.createdAt }
+    val order = remember(orders, dismissedCancelledRevision) {
+        orders.filter { candidate ->
+            !candidate.rated && !(candidate.status == OrderRepository.CANCELLED &&
+                    noticePrefs.getBoolean("cancelled_${candidate.id}", false))
+        }.maxByOrNull { it.createdAt }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -161,7 +174,12 @@ fun OrdersScreen(locationGranted: Boolean, onRequestLocation: () -> Unit) {
                 modifier = Modifier.padding(16.dp)
             )
             order == null -> EmptyOrderContent(locationGranted, onRequestLocation)
-            else -> TrackingContent(order, locationGranted, onRequestLocation)
+            else -> TrackingContent(
+                order,
+                locationGranted,
+                onRequestLocation,
+                onCancelledOrderCleared = { dismissedCancelledRevision++ }
+            )
         }
     }
 }
@@ -170,10 +188,35 @@ fun OrdersScreen(locationGranted: Boolean, onRequestLocation: () -> Unit) {
 private fun TrackingContent(
     order: Order,
     locationGranted: Boolean,
-    onRequestLocation: () -> Unit
+    onRequestLocation: () -> Unit,
+    onCancelledOrderCleared: () -> Unit
 ) {
-    var dismissedRefundKey by remember(order.id) { mutableStateOf("") }
-    var reservationNoticeDismissed by remember(order.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val noticePrefs = remember(context) {
+        context.getSharedPreferences("order_notice_dismissals", Context.MODE_PRIVATE)
+    }
+    val cancelledItemsKey = order.items.filter { it.cancelled }
+        .joinToString("|") { "${it.name}:${it.quantity}:${it.cancelReason}" }
+    val refundNoticeKey = "refund_${order.id}_${order.refundedAmount.toBits()}_${cancelledItemsKey.hashCode()}"
+    val acceptedNoticeKey = "accepted_${order.id}"
+    val rejectedNoticeKey = "rejected_${order.id}"
+    val cancelledNoticeKey = "cancelled_${order.id}"
+    val reservationNoticeKey = "reservation_${order.id}"
+    var refundNoticeDismissed by remember(refundNoticeKey) {
+        mutableStateOf(noticePrefs.getBoolean(refundNoticeKey, false))
+    }
+    var acceptedNoticeDismissed by remember(acceptedNoticeKey) {
+        mutableStateOf(noticePrefs.getBoolean(acceptedNoticeKey, false))
+    }
+    var rejectedNoticeDismissed by remember(rejectedNoticeKey) {
+        mutableStateOf(noticePrefs.getBoolean(rejectedNoticeKey, false))
+    }
+    var cancelledNoticeDismissed by remember(cancelledNoticeKey) {
+        mutableStateOf(noticePrefs.getBoolean(cancelledNoticeKey, false))
+    }
+    var reservationNoticeDismissed by remember(reservationNoticeKey) {
+        mutableStateOf(noticePrefs.getBoolean(reservationNoticeKey, false))
+    }
     val active = order.status == OrderRepository.REQUESTED ||
             order.status == OrderRepository.ACCEPTED ||
             order.status == OrderRepository.READY
@@ -338,10 +381,29 @@ private fun TrackingContent(
             OrderRepository.submitRating(order.id, order.hotelId, rating, feedback, done)
         }
     }
-    if (order.status == OrderRepository.REJECTED) {
+    if (order.status == OrderRepository.ACCEPTED && !acceptedNoticeDismissed) {
         AlertDialog(
-            onDismissRequest = {},
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+            onDismissRequest = {
+                acceptedNoticeDismissed = true
+                noticePrefs.edit().putBoolean(acceptedNoticeKey, true).apply()
+            },
+            title = { Text("Order accepted") },
+            text = { Text("The restaurant accepted your order and is preparing it.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    acceptedNoticeDismissed = true
+                    noticePrefs.edit().putBoolean(acceptedNoticeKey, true).apply()
+                }) { Text("OK") }
+            }
+        )
+    }
+    if (order.status == OrderRepository.REJECTED && !rejectedNoticeDismissed) {
+        AlertDialog(
+            onDismissRequest = {
+                rejectedNoticeDismissed = true
+                noticePrefs.edit().putBoolean(rejectedNoticeKey, true).apply()
+                OrderRepository.acknowledge(order.id)
+            },
             title = { Text("Order not accepted") },
             text = {
                 Text(
@@ -350,33 +412,63 @@ private fun TrackingContent(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { OrderRepository.acknowledge(order.id) }) { Text("OK") }
+                TextButton(onClick = {
+                    rejectedNoticeDismissed = true
+                    noticePrefs.edit().putBoolean(rejectedNoticeKey, true).apply()
+                    OrderRepository.acknowledge(order.id)
+                }) { Text("OK") }
             }
         )
     }
-    if (order.status == OrderRepository.CANCELLED) {
+    if (order.status == OrderRepository.CANCELLED && !cancelledNoticeDismissed) {
         AlertDialog(
-            onDismissRequest = {},
+            onDismissRequest = {
+                cancelledNoticeDismissed = true
+                noticePrefs.edit().putBoolean(cancelledNoticeKey, true).apply()
+                onCancelledOrderCleared()
+            },
             title = { Text("Order cancelled") },
             text = { Text("All items were unavailable. The full amount will be refunded. Sorry for the inconvenience.") },
-            confirmButton = { TextButton(onClick = { OrderRepository.acknowledge(order.id) }) { Text("OK") } }
+            confirmButton = {
+                TextButton(onClick = {
+                    cancelledNoticeDismissed = true
+                    noticePrefs.edit().putBoolean(cancelledNoticeKey, true).apply()
+                    onCancelledOrderCleared()
+                }) { Text("OK") }
+            }
         )
     }
     val cancelledNames = order.items.filter { it.cancelled }.joinToString(", ") { it.name }
-    if (order.status != OrderRepository.CANCELLED && order.refundedAmount > 0.0 && cancelledNames != dismissedRefundKey) {
+    if (order.status != OrderRepository.CANCELLED && order.refundedAmount > 0.0 && !refundNoticeDismissed) {
         AlertDialog(
-            onDismissRequest = { dismissedRefundKey = cancelledNames },
+            onDismissRequest = {
+                refundNoticeDismissed = true
+                noticePrefs.edit().putBoolean(refundNoticeKey, true).apply()
+            },
             title = { Text("Item unavailable") },
             text = { Text("$cancelledNames is not available. The amount has been refunded. Sorry for the inconvenience.") },
-            confirmButton = { TextButton(onClick = { dismissedRefundKey = cancelledNames }) { Text("OK") } }
+            confirmButton = {
+                TextButton(onClick = {
+                    refundNoticeDismissed = true
+                    noticePrefs.edit().putBoolean(refundNoticeKey, true).apply()
+                }) { Text("OK") }
+            }
         )
     }
     if (order.serviceMode == "dine_in" && order.reservationStatus == "confirmed" && !reservationNoticeDismissed) {
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { reservationNoticeDismissed = true },
+            onDismissRequest = {
+                reservationNoticeDismissed = true
+                noticePrefs.edit().putBoolean(reservationNoticeKey, true).apply()
+            },
             title = { Text("Reservation confirmed") },
             text = { Text("Your reservation for ${order.partySize} people is confirmed. Your table is reserved.") },
-            confirmButton = { TextButton(onClick = { reservationNoticeDismissed = true }) { Text("Great") } }
+            confirmButton = {
+                TextButton(onClick = {
+                    reservationNoticeDismissed = true
+                    noticePrefs.edit().putBoolean(reservationNoticeKey, true).apply()
+                }) { Text("Great") }
+            }
         )
     }
 }
